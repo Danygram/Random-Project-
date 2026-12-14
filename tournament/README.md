@@ -38,12 +38,24 @@ First start loads demo data. Admin › Settings › **Start empty tournament** t
 2. Enter `ADMIN_PASSWORD` when asked.
 3. Share the `https://tournament-live-xxxx.onrender.com` link.
 
-**Data warning:** Render's free plan wipes the disk on restart/redeploy and sleeps after 15 min idle (first visit then takes ~30s).
-- During the tournament: **download a backup** after each round (Admin › Settings).
-- Or use the Starter plan (~$7/mo) with the disk block in `render.yaml` for permanent storage.
+## Database (permanent storage)
+The whole tournament is stored as **one JSON document**.
+
+| Mode | When | Survives restarts? |
+|---|---|---|
+| **Postgres** | `DATABASE_URL` is set | Yes, permanent |
+| JSON file | no `DATABASE_URL` | Only on a persistent disk (Render free plan wipes it) |
+
+**Free Postgres setup (5 min):**
+1. Create a free project at **neon.tech** (or supabase.com) → copy the connection string (`postgres://…`).
+2. Render → your service → Environment → add `DATABASE_URL` = that string → Save (auto-redeploys).
+3. Check `https://your-site/health` → `"storage":"postgres"`.
+
+The table `tournament_state` is created automatically. Backups (Admin › Settings) still work as an extra safety net.
 
 | Env var | Default | Purpose |
 |---|---|---|
 | `ADMIN_PASSWORD` | `admin` | Admin login — **always set this** |
-| `DATA_FILE` | `./data/tournament.json` | Where data is saved |
+| `DATABASE_URL` | — | Postgres connection string. Set it for permanent storage |
+| `DATA_FILE` | `./data/tournament.json` | File storage when no database is set |
 | `PORT` | `3000` | Server port |

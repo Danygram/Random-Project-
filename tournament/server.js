@@ -117,13 +117,47 @@ function newMatch(p = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Storage: Postgres when DATABASE_URL is set (permanent), else a JSON file.
+// The whole tournament is one JSON document, saved after every change.
+// ---------------------------------------------------------------------------
+
+const DATABASE_URL = process.env.DATABASE_URL || '';
+let pool = null;
 let state;
-try {
-  state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  migrate();
-} catch {
-  state = demoState();
-  save();
+
+async function loadState() {
+  if (DATABASE_URL) {
+    const { Pool } = require('pg');
+    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL) || /host=\/|localhost/.test(DATABASE_URL.split('@')[1] || '');
+    pool = new Pool({ connectionString: DATABASE_URL, ssl: local ? false : { rejectUnauthorized: false }, max: 3 });
+    await pool.query(`CREATE TABLE IF NOT EXISTS tournament_state (
+      id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    const { rows } = await pool.query("SELECT data FROM tournament_state WHERE id = 'main'");
+    if (rows[0]) { state = rows[0].data; migrate(); console.log('Loaded tournament from Postgres'); return; }
+    state = demoState(); save(); console.log('Postgres empty — created demo tournament'); return;
+  }
+  try {
+    state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    migrate();
+  } catch {
+    state = demoState();
+    save();
+  }
+}
+
+// Postgres writes are serialised and coalesced: only the latest state is written.
+let dbBusy = false, dbDirty = false;
+async function flushDb() {
+  if (!pool || dbBusy) { dbDirty = true; return; }
+  dbBusy = true; dbDirty = false;
+  try {
+    await pool.query(
+      `INSERT INTO tournament_state (id, data, updated_at) VALUES ('main', $1, now())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, [JSON.stringify(state)]);
+  } catch (e) { console.error('DB save failed, retrying:', e.message); setTimeout(() => { dbDirty = true; flushDb(); }, 3000); }
+  dbBusy = false;
+  if (dbDirty) flushDb();
 }
 
 // Bring older saved data up to the current shape.
@@ -135,6 +169,7 @@ function migrate() {
 
 function save() {
   state.updatedAt = Date.now();
+  if (pool) { dbDirty = true; flushDb(); return; }
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const tmp = DATA_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(state));
@@ -349,7 +384,7 @@ function isAdmin(req) {
   return token.length === ADMIN_TOKEN.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(ADMIN_TOKEN));
 }
 
-app.get('/health', (_req, res) => res.json({ ok: true }));
+app.get('/health', (_req, res) => res.json({ ok: true, storage: pool ? 'postgres' : 'file' }));
 app.get('/api/state', (_req, res) => res.json(state));
 
 app.post('/api/login', (req, res) => {
@@ -379,7 +414,7 @@ app.get('/api/backup', (req, res) => {
 
 io.on('connection', socket => socket.emit('state', state));
 
-server.listen(PORT, () => {
+loadState().then(() => server.listen(PORT, () => {
   console.log(`Tournament Live on http://localhost:${PORT}`);
   if (!process.env.ADMIN_PASSWORD) console.log('WARNING: ADMIN_PASSWORD not set — using "admin"');
-});
+}));
