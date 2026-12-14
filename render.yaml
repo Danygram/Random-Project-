@@ -12,3 +12,26 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+
+  - type: web
+    name: tournament-live
+    runtime: node
+    plan: free              # free plan wipes data on restart/redeploy — download backups (Admin › Settings) or use "starter" + disk below
+    region: singapore
+    branch: claude/admiring-gauss-25tga2
+    rootDir: tournament
+    buildCommand: npm install
+    startCommand: npm start
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ADMIN_PASSWORD
+        sync: false         # Render asks you to type it on first deploy
+    # Persistent data (paid plans only) — uncomment both:
+    # disk:
+    #   name: data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # and add env var DATA_FILE=/var/data/tournament.json

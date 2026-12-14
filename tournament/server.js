@@ -1,0 +1,312 @@
+/**
+ * Tournament Live — server
+ * ------------------------
+ * One tournament per deployment. Public visitors see fixtures, live scores,
+ * standings, bracket and top scorers, pushed in real time over Socket.IO.
+ * Admins (ADMIN_PASSWORD) update everything from /#/admin.
+ *
+ * State is a single JSON document saved to DATA_FILE after every change.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const express = require('express');
+const { Server } = require('socket.io');
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'tournament.json');
+const ADMIN_TOKEN = crypto.createHmac('sha256', ADMIN_PASSWORD).update('tournament-admin').digest('hex');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+app.use(express.json({ limit: '5mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const uid = () => crypto.randomBytes(5).toString('hex');
+
+function emptyState() {
+  return {
+    tournament: {
+      name: 'My Tournament',
+      subtitle: '',
+      location: '',
+      dates: '',
+      halfMinutes: 10,
+      pointsWin: 3,
+      pointsDraw: 1,
+      announcement: '',
+    },
+    teams: [],
+    matches: [],
+    updatedAt: Date.now(),
+  };
+}
+
+function demoState() {
+  const s = emptyState();
+  s.tournament = {
+    ...s.tournament,
+    name: 'Champions Cup 2026',
+    subtitle: '5-a-side Football Tournament',
+    location: 'City Sports Arena',
+    dates: '20 Dec 2026',
+    announcement: 'Welcome! Group games are 2 × 10 minutes. Top 2 from each group go to the semi-finals.',
+  };
+  const names = [
+    ['Red Lions', 'A', '#e53935'], ['Blue Sharks', 'A', '#1e88e5'], ['Green Eagles', 'A', '#43a047'], ['Golden Bulls', 'A', '#f9a825'],
+    ['Black Panthers', 'B', '#37474f'], ['White Wolves', 'B', '#90a4ae'], ['Orange Tigers', 'B', '#fb8c00'], ['Purple Falcons', 'B', '#8e24aa'],
+  ];
+  s.teams = names.map(([name, group, color]) => ({ id: uid(), name, short: name.split(' ').map(w => w[0]).join('').toUpperCase(), group, color }));
+  const start = new Date();
+  start.setHours(start.getHours() + 1, 0, 0, 0);
+  generateGroupFixtures(s, { groups: ['A', 'B'], legs: 1, start: start.toISOString(), interval: 25, pitches: 2 });
+  const last = Math.max(...s.matches.map(m => +new Date(m.kickoff)));
+  const ko = (round, home, away, off) => s.matches.push(newMatch({
+    stage: 'knockout', round, homeLabel: home, awayLabel: away,
+    kickoff: new Date(last + off * 60000).toISOString(), pitch: 'Pitch 1',
+  }));
+  ko('Semi-final', '1st Group A', '2nd Group B', 30);
+  ko('Semi-final', '1st Group B', '2nd Group A', 30);
+  ko('Final', 'Winner SF1', 'Winner SF2', 60);
+  return s;
+}
+
+function newMatch(p = {}) {
+  return {
+    id: uid(),
+    stage: p.stage || 'group',
+    group: p.group || '',
+    round: p.round || '',
+    home: p.home || null,
+    away: p.away || null,
+    homeLabel: p.homeLabel || '',
+    awayLabel: p.awayLabel || '',
+    kickoff: p.kickoff || '',
+    pitch: p.pitch || '',
+    status: 'scheduled', // scheduled | 1h | ht | 2h | ft
+    clockStart: null,
+    clockOffset: 0,
+    penalties: null, // { home, away }
+    events: [], // { id, type: goal|og|yellow|red, side: home|away, player, minute }
+  };
+}
+
+let state;
+try {
+  state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+} catch {
+  state = demoState();
+  save();
+}
+
+function save() {
+  state.updatedAt = Date.now();
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  const tmp = DATA_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, DATA_FILE);
+}
+
+// ---------------------------------------------------------------------------
+// Fixture generation (round robin, circle method)
+// ---------------------------------------------------------------------------
+
+function roundRobin(ids) {
+  const list = [...ids];
+  if (list.length % 2) list.push(null);
+  const n = list.length;
+  const rounds = [];
+  for (let r = 0; r < n - 1; r++) {
+    const pairs = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i], b = list[n - 1 - i];
+      if (a && b) pairs.push(r % 2 ? [b, a] : [a, b]);
+    }
+    rounds.push(pairs);
+    list.splice(1, 0, list.pop());
+  }
+  return rounds;
+}
+
+function generateGroupFixtures(s, { groups, legs = 1, start, interval = 20, pitches = 1, replace = true }) {
+  groups = groups && groups.length ? groups : [...new Set(s.teams.map(t => t.group).filter(Boolean))];
+  if (replace) s.matches = s.matches.filter(m => !(m.stage === 'group' && groups.includes(m.group) && m.status === 'scheduled' && !m.events.length));
+  const perGroup = groups.map(g => {
+    let rounds = roundRobin(s.teams.filter(t => t.group === g).map(t => t.id));
+    if (legs === 2) rounds = rounds.concat(rounds.map(r => r.map(([a, b]) => [b, a])));
+    return { g, rounds };
+  });
+  const maxRounds = Math.max(0, ...perGroup.map(x => x.rounds.length));
+  const ordered = [];
+  for (let r = 0; r < maxRounds; r++) {
+    for (const { g, rounds } of perGroup) for (const [home, away] of rounds[r] || []) ordered.push({ g, r, home, away });
+  }
+  const t0 = start ? new Date(start).getTime() : NaN;
+  pitches = Math.max(1, +pitches || 1);
+  ordered.forEach((f, i) => {
+    s.matches.push(newMatch({
+      stage: 'group', group: f.g, round: `Round ${f.r + 1}`, home: f.home, away: f.away,
+      kickoff: isNaN(t0) ? '' : new Date(t0 + Math.floor(i / pitches) * interval * 60000).toISOString(),
+      pitch: pitches > 1 ? `Pitch ${(i % pitches) + 1}` : '',
+    }));
+  });
+  return ordered.length;
+}
+
+// ---------------------------------------------------------------------------
+// Admin actions
+// ---------------------------------------------------------------------------
+
+const findMatch = id => {
+  const m = state.matches.find(x => x.id === id);
+  if (!m) throw new Error('Match not found');
+  return m;
+};
+const clean = v => String(v ?? '').trim().slice(0, 120);
+const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch'];
+
+const actions = {
+  saveTournament({ tournament }) {
+    const t = state.tournament;
+    for (const k of ['name', 'subtitle', 'location', 'dates']) if (k in tournament) t[k] = clean(tournament[k]);
+    if ('announcement' in tournament) t.announcement = String(tournament.announcement || '').slice(0, 1000);
+    for (const k of ['halfMinutes', 'pointsWin', 'pointsDraw']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
+  },
+  addTeam({ team }) {
+    if (!clean(team.name)) throw new Error('Team name required');
+    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5' });
+  },
+  updateTeam({ team }) {
+    const t = state.teams.find(x => x.id === team.id);
+    if (!t) throw new Error('Team not found');
+    if ('name' in team) t.name = clean(team.name) || t.name;
+    if ('short' in team) t.short = clean(team.short).slice(0, 4).toUpperCase();
+    if ('group' in team) t.group = clean(team.group).toUpperCase();
+    if ('color' in team) t.color = clean(team.color) || t.color;
+  },
+  deleteTeam({ id }) {
+    if (state.matches.some(m => (m.home === id || m.away === id) && m.status !== 'scheduled')) throw new Error('Team has played matches — delete those first');
+    state.teams = state.teams.filter(t => t.id !== id);
+    state.matches = state.matches.filter(m => m.home !== id && m.away !== id);
+  },
+  generateFixtures(opts) {
+    const n = generateGroupFixtures(state, opts);
+    if (!n) throw new Error('No fixtures generated — assign teams to groups first');
+  },
+  addMatch({ match }) {
+    const m = newMatch();
+    for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
+    state.matches.push(m);
+  },
+  updateMatch({ match }) {
+    const m = findMatch(match.id);
+    for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
+    if ('penalties' in match) m.penalties = match.penalties;
+  },
+  deleteMatch({ id }) {
+    state.matches = state.matches.filter(m => m.id !== id);
+  },
+  setStatus({ id, status }) {
+    const m = findMatch(id);
+    const half = state.tournament.halfMinutes || 0;
+    if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
+    m.status = status;
+    if (status === '1h') { m.clockStart = Date.now(); m.clockOffset = 0; }
+    else if (status === '2h') { m.clockStart = Date.now(); m.clockOffset = half; }
+    else m.clockStart = null;
+    if (status === 'scheduled') m.clockOffset = 0;
+  },
+  addEvent({ id, event }) {
+    const m = findMatch(id);
+    if (!['goal', 'og', 'yellow', 'red'].includes(event.type) || !['home', 'away'].includes(event.side)) throw new Error('Bad event');
+    m.events.push({ id: uid(), type: event.type, side: event.side, player: clean(event.player), minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute });
+  },
+  removeEvent({ id, eventId }) {
+    const m = findMatch(id);
+    m.events = m.events.filter(e => e.id !== eventId);
+  },
+  setScore({ id, home, away }) {
+    // Quick score entry: add or remove unnamed goals until the totals match.
+    const m = findMatch(id);
+    for (const [side, target] of [['home', +home], ['away', +away]]) {
+      if (!(target >= 0)) continue;
+      let cur = m.events.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side).length;
+      while (cur < target) { m.events.push({ id: uid(), type: 'goal', side, player: '', minute: null }); cur++; }
+      while (cur > target) {
+        const idx = findLastIndex(m.events, e => (e.type === 'goal' || e.type === 'og') && e.side === side && !e.player);
+        const any = idx >= 0 ? idx : findLastIndex(m.events, e => (e.type === 'goal' || e.type === 'og') && e.side === side);
+        m.events.splice(any, 1); cur--;
+      }
+    }
+  },
+  restore({ data }) {
+    if (!data || !Array.isArray(data.teams) || !Array.isArray(data.matches) || !data.tournament) throw new Error('Invalid backup file');
+    state = data;
+  },
+  reset({ demo }) {
+    state = demo ? demoState() : emptyState();
+  },
+};
+
+function findLastIndex(arr, fn) {
+  for (let i = arr.length - 1; i >= 0; i--) if (fn(arr[i])) return i;
+  return -1;
+}
+
+function currentMinute(m) {
+  if (!m.clockStart) return m.status === 'ht' ? state.tournament.halfMinutes : null;
+  return m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
+}
+
+// ---------------------------------------------------------------------------
+// HTTP API
+// ---------------------------------------------------------------------------
+
+function isAdmin(req) {
+  const token = String(req.get('x-admin-token') || '');
+  return token.length === ADMIN_TOKEN.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(ADMIN_TOKEN));
+}
+
+app.get('/health', (_req, res) => res.json({ ok: true }));
+app.get('/api/state', (_req, res) => res.json(state));
+
+app.post('/api/login', (req, res) => {
+  if (String(req.body?.password || '') !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Wrong password' });
+  res.json({ token: ADMIN_TOKEN, defaultPassword: !process.env.ADMIN_PASSWORD });
+});
+
+app.post('/api/action', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+  const { type, ...payload } = req.body || {};
+  const fn = actions[type];
+  if (!fn) return res.status(400).json({ error: 'Unknown action' });
+  try {
+    fn(payload);
+    save();
+    io.emit('state', state);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.get('/api/backup', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+  res.json(state);
+});
+
+io.on('connection', socket => socket.emit('state', state));
+
+server.listen(PORT, () => {
+  console.log(`Tournament Live on http://localhost:${PORT}`);
+  if (!process.env.ADMIN_PASSWORD) console.log('WARNING: ADMIN_PASSWORD not set — using "admin"');
+});
