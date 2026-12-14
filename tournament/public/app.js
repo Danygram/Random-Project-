@@ -6,6 +6,7 @@
   let token = localStorage.getItem('tl_admin') || '';
   let defaultPw = localStorage.getItem('tl_defpw') === '1';
   let matchFilter = 'all';
+  let refFilter = '';
   let adminTab = 'live';
   let pendingRender = false;
   const prevScores = {};
@@ -88,7 +89,7 @@
       <div class="teams">
         <div class="side ${cls('home')}">${sideName(m, 'home')}</div>
         <div class="side ${cls('away')}">${sideName(m, 'away')}</div>
-        <div class="tag">${esc(stageLabel(m))}${m.penalties && played(m) ? ` · <span class="pens">Pens ${+m.penalties.home}-${+m.penalties.away}</span>` : ''}</div>
+        <div class="tag">${esc(stageLabel(m))}${m.referee ? ` · Ref: ${esc(m.referee)}` : ''}${m.penalties && played(m) ? ` · <span class="pens">Pens ${+m.penalties.home}-${+m.penalties.away}</span>` : ''}</div>
       </div>
       <div class="scores">${started ? `<span>${h}</span><span>${a}</span>` : ''}</div>
     </a>`;
@@ -96,7 +97,15 @@
 
   // ------------------------------------------------------------------ lineups & stats
   const STATS = [['possession', 'Possession', '%'], ['shots', 'Shots'], ['shotsOnTarget', 'Shots on target'], ['passes', 'Passes'], ['corners', 'Corners'], ['fouls', 'Fouls'], ['offsides', 'Offsides'], ['saves', 'Saves']];
-  const FORMATIONS = ['2-2', '2-1-1', '3-1', '1-2-1', '2-3-1', '3-2-1', '3-1-2', '2-2-2', '3-2-2', '3-3-1', '4-4-2', '4-3-3', '4-2-3-1', '3-5-2', '5-3-2', '4-1-4-1'];
+  const FORMATIONS_BY = {
+    3: ['1-1', '2'], 4: ['2-1', '1-2', '1-1-1'], 5: ['2-2', '2-1-1', '1-2-1', '3-1', '1-3'], 6: ['2-2-1', '3-1-1', '2-1-2', '3-2', '2-3'],
+    7: ['2-3-1', '3-2-1', '2-2-2', '3-1-2', '3-3'], 8: ['3-3-1', '2-3-2', '3-2-2', '3-1-3', '2-4-1'], 9: ['3-4-1', '3-3-2', '4-3-1', '3-2-3'],
+    10: ['3-4-2', '4-3-2', '4-4-1', '3-3-3'], 11: ['4-4-2', '4-3-3', '4-2-3-1', '3-5-2', '5-3-2', '4-1-4-1', '3-4-3'],
+  };
+  const pps = () => S.tournament.playersPerSide || 7;
+  const formationsFor = n => FORMATIONS_BY[n] || [];
+  const formatLabel = n => `${n}-a-side`;
+  const refList = () => S.tournament.referees || [];
   const player = (tid, pid) => team(tid)?.players?.find(p => p.id === pid);
   const rowsOf = f => [1, ...(String(f || '').match(/\d+/g) || []).map(Number)];
   const slotCount = f => rowsOf(f).reduce((a, b) => a + b, 0);
@@ -249,6 +258,8 @@
         <div class="meta">
           ${T.location ? `<span class="chip">📍 ${esc(T.location)}</span>` : ''}
           ${T.dates ? `<span class="chip">🗓️ ${esc(T.dates)}</span>` : ''}
+          <span class="chip">👥 ${formatLabel(T.playersPerSide || 7)}</span>
+          ${T.halfMinutes ? `<span class="chip">⏱️ 2 × ${T.halfMinutes} min</span>` : ''}
         </div>
         <div class="stats-row">
           <div class="stat"><b>${S.teams.length}</b><span>Teams</span></div>
@@ -288,6 +299,7 @@
     else if (matchFilter === 'ko') list = list.filter(m => m.stage === 'knockout');
     else if (matchFilter === 'done') list = list.filter(played).reverse();
     else if (matchFilter.startsWith('g:')) list = list.filter(m => m.stage === 'group' && m.group === matchFilter.slice(2));
+    if (refFilter) list = list.filter(m => m.referee === refFilter);
     const byDay = [];
     list.forEach(m => {
       const k = dayKey(m.kickoff);
@@ -295,7 +307,9 @@
       if (!d) byDay.push(d = { k, label: fmtDay(m.kickoff), items: [] });
       d.items.push(m);
     });
+    const refs = [...new Set(S.matches.map(m => m.referee).filter(Boolean))].sort();
     return `<div class="filters">${filters.map(([k, l]) => `<button data-filter="${k}" class="${matchFilter === k ? 'active' : ''}">${l}</button>`).join('')}</div>
+      ${refs.length ? `<div style="margin:-4px 2px 10px"><select class="in" id="ref-filter" style="width:auto;padding:6px 10px;font-size:13px"><option value="">🧑‍⚖️ All referees</option>${refs.map(r => `<option ${refFilter === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>` : ''}
       ${byDay.map(d => `${byDay.length > 1 ? `<div class="day-label">${esc(d.label)}</div>` : ''}<div class="card">${d.items.map(matchRow).join('')}</div>`).join('') || '<div class="card"><div class="empty">No matches here yet</div></div>'}`;
   }
 
@@ -370,7 +384,7 @@
     const scorerList = side => evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).map(e => `${esc(e.player)}${e.type === 'og' ? ' (OG)' : ''}${e.minute != null ? ` ${e.minute}'` : ''}`).join('<br>');
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
-        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
+        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${m.referee ? `<br>🧑‍⚖️ Referee: ${esc(m.referee)}` : ''}</div>
         <div class="row">
           <a class="t" href="${team(m.home) ? '#/team/' + m.home : 'javascript:void 0'}">${dotFor(m, 'home')}${nameFor(m, 'home')}</a>
           <div class="big">${started ? `${goals(m, 'home')} - ${goals(m, 'away')}` : 'vs'}</div>
@@ -475,7 +489,10 @@
     const next = S.matches.filter(m => m.status === 'scheduled').sort(byKick).slice(0, 8);
     const done = S.matches.filter(played).sort(byKick).reverse();
     const block = (title, list) => list.length ? `<div class="section"><div class="section-head"><h2>${title}</h2></div><div class="card">${list.map(ctlCard).join('')}</div></div>` : '';
-    return block('Live now', live) + block('Up next', next) + block('Finished', done) || '<div class="card"><div class="empty">No matches. Add teams and generate fixtures first.</div></div>';
+    const setup = !S.teams.length ? `<div class="card pad stack" style="margin-bottom:16px;border-top:3px solid var(--accent)"><b>👋 Set up your tournament</b>
+      <div style="font-size:13px;color:var(--muted)">Choose the format (5s, 7s, 11s…), match length and referees, then add teams and generate fixtures.</div>
+      <div><button class="btn green" id="open-setup">Create tournament</button></div></div>` : '';
+    return setup + (block('Live now', live) + block('Up next', next) + block('Finished', done) || '<div class="card"><div class="empty">No matches. Add teams (Teams tab) and generate fixtures (Fixtures tab).</div></div>');
   }
 
   function ctlCard(m) {
@@ -489,7 +506,7 @@
     }[m.status];
     const evs = m.events.map(e => `<span>${e.type === 'yellow' ? '<span class="card-y"></span>' : e.type === 'red' ? '<span class="card-r"></span>' : '⚽'} ${esc(e.player || (e.type === 'og' ? 'OG' : 'Goal'))}${e.minute != null ? ` ${e.minute}'` : ''} <small style="color:var(--muted)">${e.side === 'home' ? 'H' : 'A'}</small><button data-rmev="${m.id}|${e.id}" title="Remove">✕</button></span>`).join('');
     return `<div class="ctl ${isLive(m) ? 'live' : ''}">
-      <div class="hdr"><span>${esc(stageLabel(m))} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m) || '<span>Scheduled</span>'}</div>
+      <div class="hdr"><span>${esc(stageLabel(m))} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''} · 🧑‍⚖️ ${m.referee ? esc(m.referee) : '<span style="color:var(--live)">No referee</span>'}</span>${statusHtml(m) || '<span>Scheduled</span>'}</div>
       <div class="score-grid">
         <div class="sideblk"><div class="nm">${sideName(m, 'home')}</div><button class="btn sm green" data-goal="${m.id}|home">+ Goal</button><button class="btn sm sec" data-card="${m.id}|home">Card</button></div>
         <div class="num">${h} - ${a}</div>
@@ -499,6 +516,7 @@
       <div class="status-btns">
         ${nextBtns.map(([s, l, c]) => `<button class="btn sm ${c}" data-status="${m.id}|${s}">${l}</button>`).join('')}
         <button class="btn sm ghost" data-quick="${m.id}">Set score</button>
+        <button class="btn sm ghost" data-ref="${m.id}">🧑‍⚖️ Referee</button>
         <button class="btn sm ghost" data-lineup="${m.id}">👕 Lineups${m.lineups && (m.lineups.home || m.lineups.away) ? ' ✓' : ''}</button>
         <button class="btn sm ${m.status === 'ft' && !m.stats ? 'sec' : 'ghost'}" data-stats="${m.id}">📊 Stats${m.stats ? ' ✓' : ''}</button>
         ${m.stage === 'knockout' ? `<button class="btn sm ghost" data-pens="${m.id}">Penalties</button>` : ''}
@@ -533,7 +551,7 @@
   }
 
   function matchForm(m) {
-    const isNew = !m; m = m || { stage: 'knockout', round: '', group: '', home: '', away: '', homeLabel: '', awayLabel: '', kickoff: '', pitch: '' };
+    const isNew = !m; m = m || { stage: 'knockout', round: '', group: '', home: '', away: '', homeLabel: '', awayLabel: '', kickoff: '', pitch: '', referee: '' };
     openModal(`<h3>${isNew ? 'Add match' : 'Edit match'}</h3><form id="mform" class="stack">
       <div class="grid2"><label class="f">Stage<select class="in" name="stage"><option value="group" ${m.stage === 'group' ? 'selected' : ''}>Group</option><option value="knockout" ${m.stage === 'knockout' ? 'selected' : ''}>Knockout</option></select></label>
       <label class="f">Group (group stage)<input class="in" name="group" value="${esc(m.group)}" placeholder="A"></label></div>
@@ -545,6 +563,8 @@
       <label class="f">Away placeholder<input class="in" name="awayLabel" value="${esc(m.awayLabel)}" placeholder="2nd Group B"></label></div>
       <div class="grid2"><label class="f">Kickoff<input class="in" type="datetime-local" name="kickoff" value="${toLocalInput(m.kickoff)}"></label>
       <label class="f">Pitch / venue<input class="in" name="pitch" value="${esc(m.pitch)}" placeholder="Pitch 1"></label></div>
+      <label class="f">Referee<input class="in" name="referee" value="${esc(m.referee || '')}" list="reflist" placeholder="Referee name"></label>
+      <datalist id="reflist">${refList().map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <div class="actions">${isNew ? '' : '<button type="button" class="btn red" id="del-match" style="margin-right:auto">Delete</button>'}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save</button></div></form>`);
     document.getElementById('mform').onsubmit = async e => {
       e.preventDefault();
@@ -588,12 +608,20 @@
         <label class="f">Points for win<input class="in" type="number" min="0" name="pointsWin" value="${T.pointsWin}"></label>
         <label class="f">Points for draw<input class="in" type="number" min="0" name="pointsDraw" value="${T.pointsDraw}"></label></div>
         <label class="f">Announcement (shown on home page)<textarea class="in" name="announcement" rows="3">${esc(T.announcement)}</textarea></label>
+        <b style="margin-top:8px">Format & rules</b>
+        <div class="grid3">
+          <label class="f">Format<select class="in" name="playersPerSide">${[5, 6, 7, 8, 9, 10, 11].map(n => `<option value="${n}" ${pps() === n ? 'selected' : ''}>${n}s (${formatLabel(n)})</option>`).join('')}</select></label>
+          <label class="f">Max squad size<input class="in" type="number" min="0" name="squadMax" value="${T.squadMax || 0}" title="0 = no limit"></label>
+          <label class="f">Substitutions<select class="in" name="rollingSubs"><option value="true" ${T.rollingSubs !== false ? 'selected' : ''}>Rolling (unlimited)</option><option value="false" ${T.rollingSubs === false ? 'selected' : ''}>Limited</option></select></label>
+        </div>
+        <b style="margin-top:8px">Referees</b>
+        <label class="f">One referee per line. Used when generating fixtures (rotated across matches) and in each match's referee picker.<textarea class="in" name="referees" rows="4" placeholder="John Mathew&#10;Ahmed Khan">${esc(refList().join('\n'))}</textarea></label>
         <button class="btn green">Save settings</button></form>
       <div class="card pad stack" style="margin-top:16px"><b>Backup & reset</b>
         <div style="font-size:13px;color:var(--muted)">Download a backup regularly during the tournament. Restore it if the server restarts and data is lost.</div>
         <div class="btn-row" style="margin:0"><button class="btn sec" id="backup">⬇ Download backup</button>
         <label class="btn sec">⬆ Restore backup<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
-        <div class="btn-row" style="margin:0"><button class="btn ghost" id="reset-empty">Start empty tournament</button><button class="btn ghost" id="reset-demo">Load demo data</button></div></div>`;
+        <div class="btn-row" style="margin:0"><button class="btn ghost" id="reset-empty">➕ Create new tournament</button><button class="btn ghost" id="reset-demo">Load demo data</button></div></div>`;
   }
 
   function eventForm(matchId, side, kind) {
@@ -620,6 +648,48 @@
       await api('addEvent', { id: matchId, event: { type, side, player: f.player, minute: f.minute } });
       closeModal(); toast(kind === 'goal' ? 'Goal added ⚽' : 'Card added');
     };
+  }
+
+  // ------------------------------------------------------------------ setup wizard & referee picker
+  function setupWizard() {
+    openModal(`<h3>Create new tournament</h3>
+      <div class="warn">This clears all current teams, matches and scores. Download a backup first if you need it.</div>
+      <form id="wiz" class="stack">
+        <label class="f">Tournament name<input class="in" name="name" required placeholder="e.g. Champions Cup 2027"></label>
+        <label class="f">Subtitle (optional)<input class="in" name="subtitle" placeholder="e.g. Corporate Football League"></label>
+        <label class="f">Format</label>
+        <div class="seg" id="wiz-fmt">${[5, 6, 7, 8, 9, 11].map(n => `<button type="button" data-n="${n}" class="${n === 7 ? 'active' : ''}">${n}s</button>`).join('')}</div>
+        <div class="grid3">
+          <label class="f">Half length (min)<input class="in" type="number" min="1" name="halfMinutes" value="10"></label>
+          <label class="f">Max squad size<input class="in" type="number" min="0" name="squadMax" value="12"></label>
+          <label class="f">Win / draw pts<input class="in" name="pts" value="3 / 1"></label>
+        </div>
+        <div class="grid2"><label class="f">Location<input class="in" name="location"></label><label class="f">Dates<input class="in" name="dates" placeholder="20–21 Dec 2026"></label></div>
+        <label class="f">Referees (one per line)<textarea class="in" name="referees" rows="3"></textarea></label>
+        <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Create tournament</button></div></form>`);
+    let n = 7;
+    document.querySelectorAll('#wiz-fmt button').forEach(b => b.onclick = () => { n = +b.dataset.n; document.querySelectorAll('#wiz-fmt button').forEach(x => x.classList.toggle('active', x === b)); });
+    document.getElementById('wiz').onsubmit = async e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const [w, d] = String(f.pts).split('/').map(x => parseInt(x));
+      if (!confirm('Delete everything and create this tournament?')) return;
+      await api('reset', { demo: false, setup: { name: f.name, subtitle: f.subtitle, location: f.location, dates: f.dates, halfMinutes: f.halfMinutes, squadMax: f.squadMax, playersPerSide: n, pointsWin: isNaN(w) ? 3 : w, pointsDraw: isNaN(d) ? 1 : d, referees: f.referees, announcement: '' } });
+      closeModal(); adminTab = 'teams'; toast('Tournament created — add your teams'); render();
+    };
+  }
+
+  function refereePicker(mid) {
+    const m = S.matches.find(x => x.id === mid);
+    openModal(`<h3>Referee</h3><div style="font-size:13px;color:var(--muted);margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · ${fmtTime(m.kickoff)}</div>
+      <form id="rf" class="stack">
+        ${refList().length ? `<div class="ref-list">${refList().map(x => `<label><input type="radio" name="pick" value="${esc(x)}" ${m.referee === x ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>` : '<div style="font-size:13px;color:var(--muted)">Tip: add your referees in Settings so you can just tap them here.</div>'}
+        <label class="f">Or type a name<input class="in" name="other" value="${refList().includes(m.referee) ? '' : esc(m.referee || '')}"></label>
+        <div class="actions"><button type="button" class="btn ghost" id="rf-clear" style="margin-right:auto">Remove</button><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save</button></div></form>`);
+    const f = document.getElementById('rf');
+    f.other.oninput = () => f.querySelectorAll('[name=pick]').forEach(x => x.checked = false);
+    f.onsubmit = async e => { e.preventDefault(); const pick = f.querySelector('[name=pick]:checked')?.value; await api('updateMatch', { match: { id: mid, referee: f.other.value.trim() || pick || '' } }); closeModal(); toast('Referee saved'); };
+    document.getElementById('rf-clear').onclick = async () => { await api('updateMatch', { match: { id: mid, referee: '' } }); closeModal(); };
   }
 
   // ------------------------------------------------------------------ squad / lineup / stats editors
@@ -658,7 +728,7 @@
   function lineupEditor(ctx) {
     const t = team(ctx.tid);
     const players = (t?.players || []).slice().sort((a, b) => (+a.number || 99) - (+b.number || 99));
-    let formation = ctx.formation || t?.formation || '2-2-2';
+    let formation = ctx.formation || t?.formation || formationsFor(pps())[0] || '2-2-2';
     let starters = (ctx.starters || []).slice();
     let subs = new Set(ctx.subs || []);
     const draw = () => {
@@ -673,8 +743,9 @@
         ${!players.length ? `<div class="warn">${esc(t?.name || 'This team')} has no squad yet. Add players in Admin › Teams › Squad.</div>` : ''}
         <form id="luf" class="stack">
           <label class="f">Formation (outfield rows, back to front)<input class="in" name="formation" list="fmls" value="${esc(formation)}" placeholder="e.g. 2-3-1 or 4-4-2"></label>
-          <datalist id="fmls">${FORMATIONS.map(f => `<option value="${f}">${slotCount(f)} players</option>`).join('')}</datalist>
+          <datalist id="fmls">${formationsFor(pps()).map(f => `<option value="${f}">${formatLabel(pps())}</option>`).join('')}</datalist>
           <div style="font-size:12px;color:var(--muted)">${need} starters (1 GK + ${need - 1} outfield)</div>
+          ${need !== pps() ? `<div class="warn" style="margin:0">This formation has ${need} players, but the tournament is ${formatLabel(pps())} (${pps()} players). Try ${formationsFor(pps()).slice(0, 3).join(', ')}.</div>` : ''}
           ${slotHtml}
           ${ctx.withSubs && players.length ? `<div><div class="sm-label">Substitutes</div><div class="subs-box">${players.filter(p => !used.has(p.id)).map(p => `<label><input type="checkbox" data-sub="${p.id}" ${subs.has(p.id) ? 'checked' : ''}> ${esc(p.number ? p.number + '. ' : '')}${esc(p.name)}</label>`).join('') || '<span class="sm">All players are starting</span>'}</div></div>` : ''}
           <div class="pitch-preview">${pitchHtml([{ tid: ctx.tid, lineup: { formation, starters }, half: 'full' }])}</div>
@@ -737,6 +808,7 @@
   // ------------------------------------------------------------------ event binding
   function bindView(r) {
     $app.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { matchFilter = b.dataset.filter; render(); });
+    const rfl = document.getElementById('ref-filter'); if (rfl) rfl.onchange = () => { refFilter = rfl.value; render(); };
     $app.querySelectorAll('[data-share]').forEach(b => b.onclick = () => share(b.dataset.share));
     if (r.name !== 'admin') return;
 
@@ -786,6 +858,8 @@
       document.getElementById('clr-pens').onclick = async () => { await api('updateMatch', { match: { id: m.id, penalties: null } }); closeModal(); };
     });
     on('[data-lineup]', el => matchLineup(el.dataset.lineup));
+    on('[data-ref]', el => refereePicker(el.dataset.ref));
+    const os = document.getElementById('open-setup'); if (os) os.onclick = () => setupWizard();
     on('[data-stats]', el => statsForm(el.dataset.stats));
     on('[data-squad]', el => squadForm(el.dataset.squad));
     on('[data-deflu]', el => {
@@ -850,7 +924,7 @@
         try { const data = JSON.parse(await file.text()); if (confirm('Replace ALL current data with this backup?')) { await api('restore', { data }); toast('Backup restored'); } }
         catch { toast('Invalid file'); }
       };
-      document.getElementById('reset-empty').onclick = async () => { if (confirm('Delete ALL teams, matches and scores and start empty?')) { await api('reset', { demo: false }); toast('Reset done'); } };
+      document.getElementById('reset-empty').onclick = () => setupWizard();
       document.getElementById('reset-demo').onclick = async () => { if (confirm('Replace ALL data with demo data?')) { await api('reset', { demo: true }); toast('Demo loaded'); } };
     }
   }

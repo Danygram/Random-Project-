@@ -288,3 +288,7 @@ table.st-edit td:nth-child(2) { width: 38%; }
 .subs-box label { display: flex; gap: 6px; align-items: center; }
 form[data-team] { flex-wrap: wrap; }
 .modal .box { max-width: 520px; }
+.ref-list { display: flex; flex-direction: column; gap: 2px; }
+.ref-list label { display: flex; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 9px; font-weight: 600; }
+.ref-list label:hover { background: #f2f4f8; }
+.md-head .crumb br + * { margin-top: 4px; }

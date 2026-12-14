@@ -41,6 +41,10 @@ function emptyState() {
       location: '',
       dates: '',
       halfMinutes: 10,
+      playersPerSide: 7,   // 5s, 6s, 7s ... 11s
+      squadMax: 0,         // 0 = no limit
+      rollingSubs: true,
+      referees: [],
       pointsWin: 3,
       pointsDraw: 1,
       announcement: '',
@@ -59,6 +63,8 @@ function demoState() {
     subtitle: '7-a-side Football Tournament',
     location: 'City Sports Arena',
     dates: '20 Dec 2026',
+    referees: ['John Mathew', 'Ahmed Khan', 'Rahul Nair'],
+    playersPerSide: 7, squadMax: 12, halfMinutes: 10, rollingSubs: true,
     announcement: 'Welcome! Group games are 2 × 10 minutes, 7-a-side. Top 2 from each group go to the semi-finals.',
   };
   const names = [
@@ -100,6 +106,7 @@ function newMatch(p = {}) {
     awayLabel: p.awayLabel || '',
     kickoff: p.kickoff || '',
     pitch: p.pitch || '',
+    referee: p.referee || '',
     status: 'scheduled', // scheduled | 1h | ht | 2h | ft
     clockStart: null,
     clockOffset: 0,
@@ -121,8 +128,9 @@ try {
 
 // Bring older saved data up to the current shape.
 function migrate() {
+  state.tournament = { ...emptyState().tournament, ...state.tournament };
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
-  for (const m of state.matches) { m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
+  for (const m of state.matches) { m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 function save() {
@@ -168,12 +176,14 @@ function generateGroupFixtures(s, { groups, legs = 1, start, interval = 20, pitc
     for (const { g, rounds } of perGroup) for (const [home, away] of rounds[r] || []) ordered.push({ g, r, home, away });
   }
   const t0 = start ? new Date(start).getTime() : NaN;
+  const refs = s.tournament.referees || [];
   pitches = Math.max(1, +pitches || 1);
   ordered.forEach((f, i) => {
     s.matches.push(newMatch({
       stage: 'group', group: f.g, round: `Round ${f.r + 1}`, home: f.home, away: f.away,
       kickoff: isNaN(t0) ? '' : new Date(t0 + Math.floor(i / pitches) * interval * 60000).toISOString(),
       pitch: pitches > 1 ? `Pitch ${(i % pitches) + 1}` : '',
+      referee: refs.length ? refs[i % refs.length] : '',
     }));
   });
   return ordered.length;
@@ -191,14 +201,20 @@ const findMatch = id => {
 const clean = v => String(v ?? '').trim().slice(0, 120);
 const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', 'offsides', 'saves', 'passes'];
 const cleanFormation = f => (String(f || '').match(/\d+/g) || []).slice(0, 6).join('-') || '';
-const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch'];
+const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch', 'referee'];
 
 const actions = {
   saveTournament({ tournament }) {
     const t = state.tournament;
     for (const k of ['name', 'subtitle', 'location', 'dates']) if (k in tournament) t[k] = clean(tournament[k]);
     if ('announcement' in tournament) t.announcement = String(tournament.announcement || '').slice(0, 1000);
-    for (const k of ['halfMinutes', 'pointsWin', 'pointsDraw']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
+    for (const k of ['halfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
+    if ('playersPerSide' in tournament) t.playersPerSide = Math.min(11, Math.max(3, +tournament.playersPerSide || 7));
+    if ('rollingSubs' in tournament) t.rollingSubs = !!tournament.rollingSubs && tournament.rollingSubs !== 'false';
+    if ('referees' in tournament) {
+      const list = Array.isArray(tournament.referees) ? tournament.referees : String(tournament.referees || '').split('\n');
+      t.referees = [...new Set(list.map(clean).filter(Boolean))].slice(0, 50);
+    }
   },
   addTeam({ team }) {
     if (!clean(team.name)) throw new Error('Team name required');
@@ -215,7 +231,10 @@ const actions = {
   saveSquad({ id, players, formation, starters }) {
     const t = state.teams.find(x => x.id === id);
     if (!t) throw new Error('Team not found');
-    t.players = (players || []).filter(p => clean(p.name)).slice(0, 60).map(p => ({
+    const max = state.tournament.squadMax || 60;
+    const named = (players || []).filter(p => clean(p.name));
+    if (named.length > max) throw new Error(`Squad limit is ${max} players`);
+    t.players = named.slice(0, 60).map(p => ({
       id: p.id || uid(), name: clean(p.name), number: clean(p.number).slice(0, 3), pos: clean(p.pos).slice(0, 3).toUpperCase(),
     }));
     const ids = new Set(t.players.map(p => p.id));
@@ -305,8 +324,9 @@ const actions = {
     state = data;
     migrate();
   },
-  reset({ demo }) {
+  reset({ demo, setup }) {
     state = demo ? demoState() : emptyState();
+    if (setup) actions.saveTournament({ tournament: setup });
   },
 };
 
