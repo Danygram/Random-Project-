@@ -94,6 +94,75 @@
     </a>`;
   }
 
+  // ------------------------------------------------------------------ lineups & stats
+  const STATS = [['possession', 'Possession', '%'], ['shots', 'Shots'], ['shotsOnTarget', 'Shots on target'], ['passes', 'Passes'], ['corners', 'Corners'], ['fouls', 'Fouls'], ['offsides', 'Offsides'], ['saves', 'Saves']];
+  const FORMATIONS = ['2-2', '2-1-1', '3-1', '1-2-1', '2-3-1', '3-2-1', '3-1-2', '2-2-2', '3-2-2', '3-3-1', '4-4-2', '4-3-3', '4-2-3-1', '3-5-2', '5-3-2', '4-1-4-1'];
+  const player = (tid, pid) => team(tid)?.players?.find(p => p.id === pid);
+  const rowsOf = f => [1, ...(String(f || '').match(/\d+/g) || []).map(Number)];
+  const slotCount = f => rowsOf(f).reduce((a, b) => a + b, 0);
+  function lineupFor(m, side) {
+    if (m.lineups && m.lineups[side]) return m.lineups[side];
+    const t = team(m[side]);
+    if (t && t.formation && (t.starters || []).some(Boolean)) return { formation: t.formation, starters: t.starters, subs: [], fromDefault: true };
+    return null;
+  }
+  const shortName = n => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[p.length - 1] : p[0] || ''; };
+  // sides: [{ tid, lineup, half: 'bottom' | 'top' | 'full' }]
+  function pitchHtml(sides) {
+    const marks = sides.map(({ tid, lineup, half }) => {
+      const t = team(tid), rows = rowsOf(lineup.formation), R = rows.length;
+      const [y0, y1] = half === 'full' ? [91, 14] : [93, 57];
+      let k = 0;
+      return rows.map((n, ri) => {
+        const y = R > 1 ? y0 + (y1 - y0) * ri / (R - 1) : y0;
+        return Array.from({ length: n }, (_, j) => {
+          const pid = lineup.starters[k++];
+          const pl = player(tid, pid);
+          let x = (j + 1) / (n + 1) * 100, yy = y;
+          if (half === 'top') { yy = 100 - y; x = 100 - x; }
+          return `<div class="pl" style="left:${x}%;top:${yy}%"><span class="shirt" style="background:${esc(t?.color || '#888')}">${esc(pl?.number || '')}</span><span class="pn">${esc(pl ? shortName(pl.name) : '—')}</span></div>`;
+        }).join('');
+      }).join('');
+    }).join('');
+    return `<div class="pitch ${sides.length === 1 ? 'single' : ''}"><div class="pitch-lines"><i class="mid"></i><i class="circle"></i><i class="box b1"></i><i class="box b2"></i></div>${marks}</div>`;
+  }
+  function lineupSection(m) {
+    const H = lineupFor(m, 'home'), A = lineupFor(m, 'away');
+    if (!H && !A) return '';
+    const sides = [];
+    if (H) sides.push({ tid: m.home, lineup: H, half: 'bottom' });
+    if (A) sides.push({ tid: m.away, lineup: A, half: 'top' });
+    const subs = (side, L) => {
+      if (!L) return '';
+      const t = team(m[side]);
+      const used = new Set(L.starters);
+      const list = (L.subs && L.subs.length ? L.subs : (t?.players || []).filter(p => !used.has(p.id)).map(p => p.id)).map(id => player(m[side], id)).filter(Boolean);
+      return `<div><div class="lu-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span>${esc(t?.name || '')} <small>${esc(L.formation)}</small></div>
+        ${list.length ? `<div class="sm-label">Substitutes</div>${list.map(p => `<div class="sub-row"><b>${esc(p.number)}</b> ${esc(p.name)} <small>${esc(p.pos)}</small></div>`).join('')}` : ''}</div>`;
+    };
+    return `<div class="section"><div class="section-head"><h2>Lineups</h2></div><div class="card pad">
+      <div class="lu-labels"><span>${A ? `${esc(team(m.away)?.name || '')} · ${esc(A.formation)}` : ''}</span></div>
+      ${pitchHtml(sides)}
+      <div class="lu-labels"><span>${H ? `${esc(team(m.home)?.name || '')} · ${esc(H.formation)}` : ''}</span></div>
+      <div class="grid2" style="margin-top:14px">${subs('home', H)}${subs('away', A)}</div></div></div>`;
+  }
+  function statsSection(m) {
+    const st = m.stats;
+    if (!st) return '';
+    const hc = team(m.home)?.color || '#1e88e5', ac = team(m.away)?.color || '#e53935';
+    const rows = STATS.filter(([k]) => st.home[k] != null || st.away[k] != null).map(([k, l, u = '']) => {
+      const h = +st.home[k] || 0, a = +st.away[k] || 0, tot = h + a || 1;
+      return `<div class="st-row"><div class="st-top"><b>${h}${u}</b><span>${l}</span><b>${a}${u}</b></div>
+        <div class="st-bar"><i style="width:${h / tot * 100}%;background:${esc(hc)}"></i><i style="width:${a / tot * 100}%;background:${esc(ac)}"></i></div></div>`;
+    });
+    const cards = side => m.events.filter(e => e.side === side);
+    const y = s => cards(s).filter(e => e.type === 'yellow').length, r = s => cards(s).filter(e => e.type === 'red').length;
+    if (y('home') + y('away')) rows.push(`<div class="st-row"><div class="st-top"><b>${y('home')}</b><span>Yellow cards</span><b>${y('away')}</b></div></div>`);
+    if (r('home') + r('away')) rows.push(`<div class="st-row"><div class="st-top"><b>${r('home')}</b><span>Red cards</span><b>${r('away')}</b></div></div>`);
+    if (!rows.length) return '';
+    return `<div class="section"><div class="section-head"><h2>Match stats</h2></div><div class="card pad">${rows.join('')}</div></div>`;
+  }
+
   // ------------------------------------------------------------------ standings
   function standings(group) {
     const P = S.tournament;
@@ -282,8 +351,12 @@
       </section>
       <div class="section"><div class="section-head"><h2>Matches</h2></div><div class="card">${ms.map(matchRow).join('') || '<div class="empty">No matches</div>'}</div></div>
       ${sc.length ? `<div class="section"><div class="section-head"><h2>Scorers</h2></div><div class="card">${sc.map((x, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><b>${esc(x.player)}</b></div><div class="v">${x.goals}</div></div>`).join('')}</div></div>` : ''}
+      ${(t.players || []).length ? `<div class="section"><div class="section-head"><h2>Squad</h2>${t.formation ? `<span class="chip dark">${esc(t.formation)}</span>` : ''}</div>
+        ${t.formation && (t.starters || []).some(Boolean) ? `<div class="card pad" style="margin-bottom:12px">${pitchHtml([{ tid: t.id, lineup: { formation: t.formation, starters: t.starters }, half: 'full' }])}</div>` : ''}
+        <div class="card">${['GK', 'DF', 'MF', 'FW', ''].map(pos => t.players.filter(p => (p.pos || '') === pos || (pos === '' && !['GK', 'DF', 'MF', 'FW'].includes(p.pos)))).map(list => list.sort((a, b) => (+a.number || 99) - (+b.number || 99)).map(p => `<div class="list-row"><span class="shirt sm" style="background:${esc(t.color)}">${esc(p.number)}</span><div class="grow"><b>${esc(p.name)}</b></div><span class="sm">${esc(posName(p.pos))}</span></div>`).join('')).join('')}</div></div>` : ''}
       <div class="btn-row"><button class="btn sec" data-share="team">🔗 Share team page</button></div>`;
   }
+  const posName = p => ({ GK: 'Goalkeeper', DF: 'Defender', MF: 'Midfielder', FW: 'Forward' }[p] || p || '');
   const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
   function evIcon(e) {
@@ -312,6 +385,7 @@
           <div class="l">${e.side === 'home' ? `${esc(e.player || '')} <span class="ic">${evIcon(e)}</span>` : ''}</div>
           <div class="m">${e.minute != null ? e.minute + "'" : ''}</div>
           <div>${e.side === 'away' ? `<span class="ic">${evIcon(e)}</span> ${esc(e.player || '')}` : ''}</div></div>`).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
+      ${statsSection(m)}${lineupSection(m)}
       <div class="btn-row"><button class="btn wa" data-share="wa-match">WhatsApp</button><button class="btn sec" data-share="match">🔗 Share</button></div>`;
   }
 
@@ -390,6 +464,9 @@
     return `${defaultPw ? '<div class="warn">⚠️ Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div>' : ''}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="margin:0">Admin</h2>
       <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/">View site</a><button class="btn ghost sm" id="logout">Log out</button></div></div>
+      <form id="tname" class="card pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+        <label class="f" style="flex:1 1 220px">Tournament name<input class="in" name="name" value="${esc(S.tournament.name)}" required placeholder="e.g. Champions Cup 2026"></label>
+        <button class="btn green">Save name</button></form>
       <div class="admin-tabs">${tabs.map(([k, l]) => `<button data-atab="${k}" class="${adminTab === k ? 'active' : ''}">${l}</button>`).join('')}</div>${body}`;
   }
 
@@ -422,6 +499,8 @@
       <div class="status-btns">
         ${nextBtns.map(([s, l, c]) => `<button class="btn sm ${c}" data-status="${m.id}|${s}">${l}</button>`).join('')}
         <button class="btn sm ghost" data-quick="${m.id}">Set score</button>
+        <button class="btn sm ghost" data-lineup="${m.id}">👕 Lineups${m.lineups && (m.lineups.home || m.lineups.away) ? ' ✓' : ''}</button>
+        <button class="btn sm ${m.status === 'ft' && !m.stats ? 'sec' : 'ghost'}" data-stats="${m.id}">📊 Stats${m.stats ? ' ✓' : ''}</button>
         ${m.stage === 'knockout' ? `<button class="btn sm ghost" data-pens="${m.id}">Penalties</button>` : ''}
         ${m.status !== 'scheduled' ? `<button class="btn sm ghost" data-undo="${m.id}">Reset status</button>` : ''}
       </div></div>`;
@@ -492,7 +571,10 @@
         <input class="color-in" type="color" name="color" value="${esc(t.color)}">
         <input class="in" name="name" value="${esc(t.name)}" style="flex:2">
         <input class="in" name="group" value="${esc(t.group)}" style="flex:0 0 64px" placeholder="Grp">
-        <button class="btn sm sec">Save</button><button type="button" class="btn sm ghost" data-delteam="${t.id}">✕</button></form>`).join('') || '<div class="empty">No teams yet</div>'}</div></div>`;
+        <button class="btn sm sec">Save</button>
+        <button type="button" class="btn sm ghost" data-squad="${t.id}">👥 Squad (${(t.players || []).length})</button>
+        <button type="button" class="btn sm ghost" data-deflu="${t.id}">👕 Lineup${t.formation ? ' ' + esc(t.formation) : ''}</button>
+        <button type="button" class="btn sm ghost" data-delteam="${t.id}">✕</button></form>`).join('') || '<div class="empty">No teams yet</div>'}</div></div>`;
   }
 
   function adminSettings() {
@@ -517,7 +599,8 @@
   function eventForm(matchId, side, kind) {
     const m = S.matches.find(x => x.id === matchId);
     const t = team(m[side]);
-    const known = [...new Set(S.matches.flatMap(x => x.events.filter(e => e.player && x[e.side] === m[side] && e.type !== 'og').map(e => e.player)))];
+    const squadTeam = team(m[kind === 'goal' ? side : side]);
+    const known = [...new Set([...(squadTeam?.players || []).map(p => p.name), ...S.matches.flatMap(x => x.events.filter(e => e.player && x[e.side] === m[side] && e.type !== 'og').map(e => e.player))])];
     const types = kind === 'goal' ? [['goal', '⚽ Goal'], ['og', 'Own goal']] : [['yellow', '🟨 Yellow'], ['red', '🟥 Red']];
     let type = types[0][0];
     openModal(`<h3>${kind === 'goal' ? 'Goal' : 'Card'} — ${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</h3><form id="evform" class="stack">
@@ -537,6 +620,118 @@
       await api('addEvent', { id: matchId, event: { type, side, player: f.player, minute: f.minute } });
       closeModal(); toast(kind === 'goal' ? 'Goal added ⚽' : 'Card added');
     };
+  }
+
+  // ------------------------------------------------------------------ squad / lineup / stats editors
+  function squadForm(tid) {
+    const t = team(tid);
+    let rows = (t.players || []).map(p => ({ ...p }));
+    const draw = () => {
+      openModal(`<h3>Squad — ${esc(t.name)}</h3><form id="sqf" class="stack">
+        <div class="sq-rows">${rows.map((p, i) => `<div class="sq-row" data-i="${i}">
+          <input class="in" name="number" value="${esc(p.number)}" placeholder="#" style="width:56px;flex:none">
+          <input class="in" name="name" value="${esc(p.name)}" placeholder="Player name">
+          <select class="in" name="pos" style="width:72px;flex:none">${['', 'GK', 'DF', 'MF', 'FW'].map(x => `<option ${p.pos === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+          <button type="button" class="btn sm ghost" data-rm="${i}">✕</button></div>`).join('') || '<div class="empty">No players yet</div>'}</div>
+        <div class="btn-row" style="margin:0"><button type="button" class="btn sm sec" id="sq-add">+ Add player</button><button type="button" class="btn sm ghost" id="sq-paste">Paste list</button></div>
+        <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save squad</button></div></form>`);
+      const box = document.getElementById('sqf');
+      const collect = () => { box.querySelectorAll('.sq-row').forEach(r => { const p = rows[+r.dataset.i]; p.number = r.querySelector('[name=number]').value; p.name = r.querySelector('[name=name]').value; p.pos = r.querySelector('[name=pos]').value; }); };
+      box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { collect(); rows.splice(+b.dataset.rm, 1); draw(); });
+      document.getElementById('sq-add').onclick = () => { collect(); rows.push({ name: '', number: String(rows.length + 1), pos: '' }); draw(); const ins = document.querySelectorAll('#sqf [name=name]'); ins[ins.length - 1]?.focus(); };
+      document.getElementById('sq-paste').onclick = () => {
+        collect();
+        const txt = prompt('One player per line. Optional: number and position, e.g.\n10 Leo Silva FW');
+        if (!txt) return;
+        txt.split('\n').map(l => l.trim()).filter(Boolean).forEach(l => {
+          const m = l.match(/^(\d+)?\s*(.*?)\s*(GK|DF|MF|FW)?$/i);
+          rows.push({ number: m[1] || '', name: m[2] || l, pos: (m[3] || '').toUpperCase() });
+        });
+        draw();
+      };
+      box.onsubmit = async e => { e.preventDefault(); collect(); await api('saveSquad', { id: tid, players: rows }); closeModal(); toast('Squad saved'); };
+    };
+    draw();
+  }
+
+  // ctx: { title, tid, formation, starters, subs, withSubs, onSave(lineup, asDefault), onClear, sideSwitch }
+  function lineupEditor(ctx) {
+    const t = team(ctx.tid);
+    const players = (t?.players || []).slice().sort((a, b) => (+a.number || 99) - (+b.number || 99));
+    let formation = ctx.formation || t?.formation || '2-2-2';
+    let starters = (ctx.starters || []).slice();
+    let subs = new Set(ctx.subs || []);
+    const draw = () => {
+      const rows = rowsOf(formation);
+      const need = slotCount(formation);
+      starters.length = need;
+      let k = 0;
+      const slotHtml = rows.map((n, ri) => `<div class="slot-row"><span class="slot-lbl">${ri === 0 ? 'GK' : ri === 1 ? 'Defence' : ri === rows.length - 1 ? 'Attack' : 'Midfield'}</span>
+        <div class="slot-sel">${Array.from({ length: n }, () => { const i = k++; return `<select class="in" data-slot="${i}"><option value="">—</option>${players.map(p => `<option value="${p.id}" ${starters[i] === p.id ? 'selected' : ''}>${esc(p.number ? p.number + '. ' : '')}${esc(p.name)}${p.pos ? ' (' + p.pos + ')' : ''}</option>`).join('')}</select>`; }).join('')}</div></div>`).join('');
+      const used = new Set(starters.filter(Boolean));
+      openModal(`<h3>${ctx.title}</h3>${ctx.sideSwitch || ''}
+        ${!players.length ? `<div class="warn">${esc(t?.name || 'This team')} has no squad yet. Add players in Admin › Teams › Squad.</div>` : ''}
+        <form id="luf" class="stack">
+          <label class="f">Formation (outfield rows, back to front)<input class="in" name="formation" list="fmls" value="${esc(formation)}" placeholder="e.g. 2-3-1 or 4-4-2"></label>
+          <datalist id="fmls">${FORMATIONS.map(f => `<option value="${f}">${slotCount(f)} players</option>`).join('')}</datalist>
+          <div style="font-size:12px;color:var(--muted)">${need} starters (1 GK + ${need - 1} outfield)</div>
+          ${slotHtml}
+          ${ctx.withSubs && players.length ? `<div><div class="sm-label">Substitutes</div><div class="subs-box">${players.filter(p => !used.has(p.id)).map(p => `<label><input type="checkbox" data-sub="${p.id}" ${subs.has(p.id) ? 'checked' : ''}> ${esc(p.number ? p.number + '. ' : '')}${esc(p.name)}</label>`).join('') || '<span class="sm">All players are starting</span>'}</div></div>` : ''}
+          <div class="pitch-preview">${pitchHtml([{ tid: ctx.tid, lineup: { formation, starters }, half: 'full' }])}</div>
+          ${ctx.withSubs ? `<label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" name="asDefault"> Also save as ${esc(t?.name || 'team')}'s default lineup</label>` : ''}
+          <div class="actions">${ctx.onClear ? '<button type="button" class="btn ghost" id="lu-clear" style="margin-right:auto">Clear</button>' : ''}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save lineup</button></div></form>`);
+      const f = document.getElementById('luf');
+      f.formation.onchange = () => { formation = f.formation.value.replace(/[^0-9-]/g, '') || formation; draw(); };
+      f.querySelectorAll('[data-slot]').forEach(sel => sel.onchange = () => {
+        const i = +sel.dataset.slot;
+        const dup = starters.indexOf(sel.value);
+        if (sel.value && dup >= 0 && dup !== i) starters[dup] = null; // a player can only fill one slot
+        starters[i] = sel.value || null; subs.delete(sel.value); draw();
+      });
+      f.querySelectorAll('[data-sub]').forEach(cb => cb.onchange = () => { cb.checked ? subs.add(cb.dataset.sub) : subs.delete(cb.dataset.sub); });
+      if (ctx.bindExtra) ctx.bindExtra();
+      const clr = document.getElementById('lu-clear'); if (clr) clr.onclick = async () => { await ctx.onClear(); closeModal(); toast('Lineup cleared'); };
+      f.onsubmit = async e => {
+        e.preventDefault();
+        formation = f.formation.value.replace(/[^0-9-]/g, '') || formation;
+        await ctx.onSave({ formation, starters: starters.slice(0, slotCount(formation)), subs: [...subs].filter(id => !starters.includes(id)) }, f.asDefault?.checked);
+        closeModal(); toast('Lineup saved');
+      };
+    };
+    draw();
+  }
+
+  function matchLineup(mid, side = 'home') {
+    const m = S.matches.find(x => x.id === mid);
+    const cur = lineupFor(m, side);
+    const sw = `<div class="seg" style="margin-bottom:12px">${['home', 'away'].map(sd => `<button type="button" data-lside="${sd}" class="${sd === side ? 'active' : ''}">${team(m[sd]) ? esc(team(m[sd]).name) : esc(m[sd + 'Label'] || sd)}</button>`).join('')}</div>`;
+    if (!m[side]) { openModal(`<h3>Lineups</h3>${sw}<div class="warn">Pick the team for this match first (Fixtures › Edit).</div><div class="actions"><button class="btn ghost" data-close>Close</button></div>`); bindSw(); return; }
+    function bindSw() { document.querySelectorAll('[data-lside]').forEach(b => b.onclick = () => matchLineup(mid, b.dataset.lside)); }
+    lineupEditor({
+      title: 'Match lineup', tid: m[side], formation: cur?.formation, starters: cur?.starters, subs: cur?.subs, withSubs: true, sideSwitch: sw, bindExtra: bindSw,
+      onSave: (lineup, asDefault) => api('saveLineup', { id: mid, side, lineup, asDefault }),
+      onClear: m.lineups?.[side] ? () => api('saveLineup', { id: mid, side, lineup: null }) : null,
+    });
+  }
+
+  function statsForm(mid) {
+    const m = S.matches.find(x => x.id === mid);
+    const st = m.stats || { home: {}, away: {} };
+    openModal(`<h3>Match stats</h3><div style="font-size:13px;color:var(--muted);margin:-8px 0 12px">Fill what you tracked; leave the rest blank. Cards and goals come from match events automatically.</div>
+      <form id="stf"><table class="st-edit"><thead><tr><th>${nameFor(m, 'home')}</th><th></th><th>${nameFor(m, 'away')}</th></tr></thead><tbody>
+      ${STATS.map(([k, l, u]) => `<tr><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="h_${k}" value="${st.home[k] ?? ''}"></td><td>${l}${u ? ' (' + u + ')' : ''}</td><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="a_${k}" value="${st.away[k] ?? ''}"></td></tr>`).join('')}
+      </tbody></table>
+      <div class="actions">${m.stats ? '<button type="button" class="btn ghost" id="st-clear" style="margin-right:auto">Clear</button>' : ''}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save stats</button></div></form>`);
+    const f = document.getElementById('stf');
+    f.h_possession.oninput = () => { if (f.h_possession.value !== '') f.a_possession.value = Math.max(0, 100 - +f.h_possession.value); };
+    f.a_possession.oninput = () => { if (f.a_possession.value !== '') f.h_possession.value = Math.max(0, 100 - +f.a_possession.value); };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const out = { home: {}, away: {} };
+      STATS.forEach(([k]) => { out.home[k] = f['h_' + k].value; out.away[k] = f['a_' + k].value; });
+      await api('saveStats', { id: mid, stats: out }); closeModal(); toast('Stats saved');
+    };
+    const c = document.getElementById('st-clear'); if (c) c.onclick = async () => { await api('saveStats', { id: mid, stats: null }); closeModal(); };
   }
 
   // ------------------------------------------------------------------ event binding
@@ -590,6 +785,16 @@
       document.getElementById('pf').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target); await api('updateMatch', { match: { id: m.id, penalties: { home: +f.get('home'), away: +f.get('away') } } }); closeModal(); toast('Saved'); };
       document.getElementById('clr-pens').onclick = async () => { await api('updateMatch', { match: { id: m.id, penalties: null } }); closeModal(); };
     });
+    on('[data-lineup]', el => matchLineup(el.dataset.lineup));
+    on('[data-stats]', el => statsForm(el.dataset.stats));
+    on('[data-squad]', el => squadForm(el.dataset.squad));
+    on('[data-deflu]', el => {
+      const t = team(el.dataset.deflu);
+      lineupEditor({ title: `Default lineup — ${esc(t.name)}`, tid: t.id, formation: t.formation, starters: t.starters,
+        onSave: l => api('saveSquad', { id: t.id, players: t.players, formation: l.formation, starters: l.starters }) });
+    });
+    const tn = document.getElementById('tname');
+    if (tn) tn.onsubmit = async e => { e.preventDefault(); await api('saveTournament', { tournament: { name: tn.elements.namedItem('name').value } }); toast('Name saved'); };
     on('[data-edit]', el => matchForm(S.matches.find(x => x.id === el.dataset.edit)));
     const addM = document.getElementById('add-match'); if (addM) addM.onclick = () => matchForm(null);
 

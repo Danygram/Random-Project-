@@ -10,12 +10,16 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 | **Table** | Group standings (P W D L GF GA GD Pts + form), top 2 highlighted |
 | **Bracket** | Knockout rounds, winners highlighted, penalties |
 | **Scorers** | Top scorers, highest-scoring teams, cards |
-| **Match / Team pages** | Goal timeline, scorers, share via WhatsApp / link |
+| **Match page** | Score, goal timeline, **match stats** (possession, shots, corners…), **lineups on a pitch** + subs, WhatsApp share |
+| **Team page** | Record, fixtures, scorers, **squad list** + default formation |
 
 ## What the admin gets (`/#/admin`)
 - **Live control:** Kick off → Half time → 2nd half → Full time, `+ Goal` (scorer, minute, own goal), cards, quick "Set score", penalties
 - **Fixtures:** auto-generate round-robin per group (single / home & away, multiple pitches, time slots), add knockout matches with placeholders ("Winner SF1")
-- **Teams:** add, bulk add, colours, groups
+- **Tournament name:** edit box at the top of the admin page
+- **Teams:** add, bulk add, colours, groups, **squad** (number, name, position), **default lineup**
+- **Lineups per match:** any formation (2-2, 2-3-1, 4-4-2…), pick starters per slot, subs, save as team default
+- **Post-match stats:** possession (auto 100%), shots, on target, passes, corners, fouls, offsides, saves
 - **Settings:** name, venue, dates, half length, points, announcement, backup / restore / reset
 
 ## Run locally

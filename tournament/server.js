@@ -56,16 +56,24 @@ function demoState() {
   s.tournament = {
     ...s.tournament,
     name: 'Champions Cup 2026',
-    subtitle: '5-a-side Football Tournament',
+    subtitle: '7-a-side Football Tournament',
     location: 'City Sports Arena',
     dates: '20 Dec 2026',
-    announcement: 'Welcome! Group games are 2 × 10 minutes. Top 2 from each group go to the semi-finals.',
+    announcement: 'Welcome! Group games are 2 × 10 minutes, 7-a-side. Top 2 from each group go to the semi-finals.',
   };
   const names = [
     ['Red Lions', 'A', '#e53935'], ['Blue Sharks', 'A', '#1e88e5'], ['Green Eagles', 'A', '#43a047'], ['Golden Bulls', 'A', '#f9a825'],
     ['Black Panthers', 'B', '#37474f'], ['White Wolves', 'B', '#90a4ae'], ['Orange Tigers', 'B', '#fb8c00'], ['Purple Falcons', 'B', '#8e24aa'],
   ];
   s.teams = names.map(([name, group, color]) => ({ id: uid(), name, short: name.split(' ').map(w => w[0]).join('').toUpperCase(), group, color }));
+  const first = ['Alex', 'Ben', 'Chris', 'Dan', 'Eli', 'Finn', 'Gabe', 'Hari', 'Ivan', 'Jay', 'Kai', 'Leo', 'Max', 'Nico'];
+  const surnames = ['Shah', 'Khan', 'Silva', 'Ortiz', 'Brown', 'Nair', 'Costa', 'Ali', 'Reyes', 'Mehta', 'Lopez', 'Das', 'Park', 'Hill'];
+  const pos = ['GK', 'DF', 'DF', 'MF', 'MF', 'FW', 'FW', 'GK', 'DF', 'MF'];
+  s.teams.forEach((t, ti) => {
+    t.players = pos.map((p, i) => ({ id: uid(), name: `${first[(i + ti * 3) % 14]} ${surnames[(i * 5 + ti) % 14]}`, number: String(i === 0 ? 1 : i + 2), pos: p }));
+    t.formation = '2-2-2';
+    t.starters = t.players.slice(0, 7).map(p => p.id);
+  });
   const start = new Date();
   start.setHours(start.getHours() + 1, 0, 0, 0);
   generateGroupFixtures(s, { groups: ['A', 'B'], legs: 1, start: start.toISOString(), interval: 25, pitches: 2 });
@@ -96,6 +104,8 @@ function newMatch(p = {}) {
     clockStart: null,
     clockOffset: 0,
     penalties: null, // { home, away }
+    lineups: { home: null, away: null }, // { formation, starters: [playerId], subs: [playerId] }
+    stats: null, // { home: {possession, shots, ...}, away: {...} }
     events: [], // { id, type: goal|og|yellow|red, side: home|away, player, minute }
   };
 }
@@ -103,9 +113,16 @@ function newMatch(p = {}) {
 let state;
 try {
   state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  migrate();
 } catch {
   state = demoState();
   save();
+}
+
+// Bring older saved data up to the current shape.
+function migrate() {
+  for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
+  for (const m of state.matches) { m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 function save() {
@@ -172,6 +189,8 @@ const findMatch = id => {
   return m;
 };
 const clean = v => String(v ?? '').trim().slice(0, 120);
+const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', 'offsides', 'saves', 'passes'];
+const cleanFormation = f => (String(f || '').match(/\d+/g) || []).slice(0, 6).join('-') || '';
 const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch'];
 
 const actions = {
@@ -183,7 +202,7 @@ const actions = {
   },
   addTeam({ team }) {
     if (!clean(team.name)) throw new Error('Team name required');
-    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5' });
+    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5', players: [], formation: '', starters: [] });
   },
   updateTeam({ team }) {
     const t = state.teams.find(x => x.id === team.id);
@@ -192,6 +211,39 @@ const actions = {
     if ('short' in team) t.short = clean(team.short).slice(0, 4).toUpperCase();
     if ('group' in team) t.group = clean(team.group).toUpperCase();
     if ('color' in team) t.color = clean(team.color) || t.color;
+  },
+  saveSquad({ id, players, formation, starters }) {
+    const t = state.teams.find(x => x.id === id);
+    if (!t) throw new Error('Team not found');
+    t.players = (players || []).filter(p => clean(p.name)).slice(0, 60).map(p => ({
+      id: p.id || uid(), name: clean(p.name), number: clean(p.number).slice(0, 3), pos: clean(p.pos).slice(0, 3).toUpperCase(),
+    }));
+    const ids = new Set(t.players.map(p => p.id));
+    if (formation !== undefined) t.formation = cleanFormation(formation);
+    if (starters !== undefined) t.starters = (starters || []).map(x => (ids.has(x) ? x : null));
+  },
+  saveLineup({ id, side, lineup, asDefault }) {
+    const m = findMatch(id);
+    if (!['home', 'away'].includes(side)) throw new Error('Bad side');
+    if (!lineup) { m.lineups[side] = null; return; }
+    const formation = cleanFormation(lineup.formation);
+    const starters = (lineup.starters || []).map(x => x || null);
+    const subs = (lineup.subs || []).filter(Boolean);
+    m.lineups = m.lineups || { home: null, away: null };
+    m.lineups[side] = { formation, starters, subs };
+    const t = state.teams.find(x => x.id === m[side]);
+    if (asDefault && t) { t.formation = formation; t.starters = starters; }
+  },
+  saveStats({ id, stats }) {
+    const m = findMatch(id);
+    if (!stats) { m.stats = null; return; }
+    const out = { home: {}, away: {} };
+    for (const side of ['home', 'away']) for (const k of STAT_KEYS) {
+      const v = stats[side]?.[k];
+      if (v !== '' && v != null && !isNaN(+v)) out[side][k] = Math.max(0, Math.round(+v));
+    }
+    if (out.home.possession != null && out.away.possession == null) out.away.possession = Math.max(0, 100 - out.home.possession);
+    m.stats = out;
   },
   deleteTeam({ id }) {
     if (state.matches.some(m => (m.home === id || m.away === id) && m.status !== 'scheduled')) throw new Error('Team has played matches — delete those first');
@@ -251,6 +303,7 @@ const actions = {
   restore({ data }) {
     if (!data || !Array.isArray(data.teams) || !Array.isArray(data.matches) || !data.tournament) throw new Error('Invalid backup file');
     state = data;
+    migrate();
   },
   reset({ demo }) {
     state = demo ? demoState() : emptyState();
