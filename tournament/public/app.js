@@ -201,21 +201,21 @@
       <div class="lu-labels"><span>${H ? `${esc(team(m.home)?.name || '')} · ${esc(H.formation)}` : ''}</span></div>
       <div class="grid2" style="margin-top:14px">${subs('home', H)}${subs('away', A)}</div></div></div>`;
   }
+  // Stats are optional. A started/finished match without them shows a clear "not available" note.
   function statsSection(m) {
+    if (m.status === 'scheduled') return '';
     const st = m.stats;
-    if (!st) return '';
     const hc = team(m.home)?.color || '#1e88e5', ac = team(m.away)?.color || '#e53935';
-    const rows = STATS.filter(([k]) => st.home[k] != null || st.away[k] != null).map(([k, l, u = '']) => {
+    const rows = !st ? [] : STATS.filter(([k]) => st.home[k] != null || st.away[k] != null).map(([k, l, u = '']) => {
       const h = +st.home[k] || 0, a = +st.away[k] || 0, tot = h + a || 1;
       return `<div class="st-row"><div class="st-top"><b>${h}${u}</b><span>${l}</span><b>${a}${u}</b></div>
         <div class="st-bar"><i style="width:${h / tot * 100}%;background:${esc(hc)}"></i><i style="width:${a / tot * 100}%;background:${esc(ac)}"></i></div></div>`;
     });
-    const cards = side => m.events.filter(e => e.side === side);
-    const y = s => cards(s).filter(e => e.type === 'yellow').length, r = s => cards(s).filter(e => e.type === 'red').length;
-    if (y('home') + y('away')) rows.push(`<div class="st-row"><div class="st-top"><b>${y('home')}</b><span>Yellow cards</span><b>${y('away')}</b></div></div>`);
-    if (r('home') + r('away')) rows.push(`<div class="st-row"><div class="st-top"><b>${r('home')}</b><span>Red cards</span><b>${r('away')}</b></div></div>`);
-    if (!rows.length) return '';
-    return `<div class="section"><div class="section-head"><h2>Match stats</h2></div><div class="card pad">${rows.join('')}</div></div>`;
+    const count = (side, type) => m.events.filter(e => e.side === side && e.type === type).length;
+    const cardRow = (type, label) => count('home', type) + count('away', type) ? `<div class="st-row"><div class="st-top"><b>${count('home', type)}</b><span>${label}</span><b>${count('away', type)}</b></div></div>` : '';
+    const cardRows = [cardRow('yellow', 'Yellow cards'), cardRow('red', 'Red cards')].join('');
+    const note = rows.length ? '' : `<div class="st-empty">${ic('chart')}<div><b>Match stats not available</b><span>${isLive(m) ? 'Stats for this game haven\'t been added yet.' : 'The organiser hasn\'t added stats for this game.'}</span></div></div>`;
+    return `<div class="section"><div class="section-head"><h2>Match stats</h2></div><div class="card pad">${note}${rows.join('')}${cardRows ? `<div class="${note ? 'st-cards-sep' : ''}">${cardRows}</div>` : ''}</div></div>`;
   }
 
   // ------------------------------------------------------------------ standings
