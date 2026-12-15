@@ -45,6 +45,7 @@ function emptyState() {
       squadMax: 0,         // 0 = no limit
       rollingSubs: true,
       referees: [],
+      scorerControls: null, // null = everything allowed; else { goal: true, assist: false, ... }
       pointsWin: 3,
       pointsDraw: 1,
       announcement: '',
@@ -240,6 +241,25 @@ const findMatch = id => {
 };
 const clean = v => String(v ?? '').trim().slice(0, 120);
 const EVENT_TYPES = ['goal', 'og', 'yellow', 'red', 'shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
+// What a sideline scorer may record. The organiser picks these in Settings › Scorer settings.
+const SCORER_CONTROLS = ['clock', 'possession', 'goal', 'assist', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red', 'corner', 'offside'];
+const allowed = key => { const c = state.tournament.scorerControls; return !c || !!c[key]; };
+function scorerMayDo(type, payload, m) {
+  if (type === 'setStatus') return allowed('clock');
+  if (type === 'setPossession') return allowed('possession');
+  if (type === 'setAssist') return allowed('assist');
+  if (type === 'addEvent') {
+    const t = payload.event?.type;
+    if (!SCORER_CONTROLS.includes(t) || !allowed(t)) return false;
+    if (t === 'goal' && payload.event.assist && !allowed('assist')) return false;
+    return true;
+  }
+  if (type === 'removeEvent') { // may only undo event types they're allowed to enter
+    const e = m.events.find(x => x.id === payload.eventId);
+    return !!e && allowed(e.type);
+  }
+  return false;
+}
 function scorerName(name) {
   const n = clean(name);
   if (n.length < 2) throw new Error('Scorer name is required (at least 2 letters)');
@@ -336,6 +356,11 @@ const actions = {
     if (regen) { sc.pin = newPin(); sc.ver++; } // old PIN and open sessions stop working immediately
   },
   // Kick out: ends the scorer's session now; their next tap logs them out. PIN unchanged.
+  setScorerControls({ controls }) {
+    const out = {};
+    for (const k of SCORER_CONTROLS) out[k] = !!controls?.[k];
+    state.tournament.scorerControls = out;
+  },
   kickScorer({ id }) { findScorer(id).ver++; },
   kickAllScorers() { for (const sc of state.scorers) sc.ver++; },
   // Block: kicks out and refuses the PIN until unblocked.
@@ -508,6 +533,7 @@ app.post('/api/scorer/action', (req, res) => {
   if (!SCORER_ACTIONS.includes(type)) return res.status(403).json({ error: 'Not allowed' });
   const m = state.matches.find(x => x.id === payload.id);
   if (!m || m.scorerId !== sc.id) return res.status(403).json({ error: 'This match is not assigned to you' });
+  if (!scorerMayDo(type, payload, m)) return res.status(403).json({ error: 'The organiser has turned this control off' });
   try {
     const out = actions[type](payload, 'scorer:' + sc.name);
     save(); broadcast();

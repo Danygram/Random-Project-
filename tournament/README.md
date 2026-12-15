@@ -44,6 +44,8 @@ One person per ground enters every action live from their phone.
 | Team buttons | Corner, Offside |
 | "Who has the ball?" | Possession clock → possession % |
 
+**Scorer settings** (Admin › Settings, or *Change* in the Scorers tab): the organiser decides what all scorers can enter — match clock, possession, goals, assists, own goals, shots, shots on target, corners, offsides, saves, interceptions, tackles, fouls, yellow/red cards. Presets: *Goals only*, *Goals + assists*, *Standard*, *Full stats*, *Possession only*. Turned-off controls vanish from the pad (gestures adapt) and are refused by the server. The organiser always has every control.
+
 Every action shows an **Undo** for 5 seconds. Stats (shots, on target, saves, interceptions, tackles, fouls, corners, offsides, possession) build automatically; a keeper's save counts as a shot on target for the other team. The organiser sees every entry under **Events** and can delete it, or override any stat in **Stats**. New PIN = old one stops working instantly. PINs are never sent to the public site; scorers can only touch matches assigned to them.
 
 ## Run locally

@@ -607,3 +607,23 @@ body.scorer-mode .toast, body.modal-open .toast { bottom: auto; top: calc(12px +
 .badge-blocked { background: var(--ink); color: #fff; font-weight: 800; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; }
 .pin.off { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 819px) { .sc-actions { display: grid; grid-template-columns: repeat(3, 1fr); } .sc-actions .btn { padding: 8px 4px; font-size: 12.5px; gap: 5px; } }
+
+/* ===================== Scorer settings ===================== */
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 14px; font-weight: 700; font-size: 13px; color: var(--ink-2); min-height: 38px; }
+.chip-btn.on { background: var(--g-700); border-color: var(--g-700); color: #fff; }
+.ctl-group .sm-label { margin-top: 4px; }
+.ctl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 520px) { .ctl-grid { grid-template-columns: 1fr; } }
+.toggle { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; min-height: 48px; background: #fff; }
+.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle .sw { width: 40px; height: 24px; border-radius: 999px; background: #d4d9d6; position: relative; flex: none; transition: background .15s; }
+.toggle .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s; }
+.toggle input:checked + .sw { background: var(--g-600); }
+.toggle input:checked + .sw::after { transform: translateX(16px); }
+.toggle input:focus-visible + .sw { box-shadow: 0 0 0 3px rgba(22,160,101,.3); }
+.toggle .tl { font-weight: 700; font-size: 14px; display: flex; flex-direction: column; }
+.toggle .tl small { font-weight: 500; color: var(--muted); font-size: 12px; }
+.ctl-summary { display: flex; align-items: center; gap: 8px; background: var(--g-50); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 12px; font-size: 13px; }
+.ctl-summary span { flex: 1; }
+.pad-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 12px 0 0; padding: 10px; background: #fff; border: 1px dashed var(--line); border-radius: 12px; }

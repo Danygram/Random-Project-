@@ -154,6 +154,24 @@
   const KEY_EVENTS = ['goal', 'og', 'yellow', 'red'];
   const TRACKED = ['shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
   const EV_LABEL = { goal: 'Goal', og: 'Own goal', yellow: 'Yellow card', red: 'Red card', shot_on: 'Shot on target', shot_off: 'Shot', save: 'Save', interception: 'Interception', tackle: 'Tackle', foul: 'Foul', corner: 'Corner', offside: 'Offside' };
+  // Scorer controls the organiser can switch on/off (Settings › Scorer settings)
+  const CONTROL_GROUPS = [
+    ['Match', [['clock', 'Match clock', 'Kick off, half time, full time'], ['possession', 'Possession', 'Who has the ball']]],
+    ['Goals', [['goal', 'Goals'], ['assist', 'Assists'], ['og', 'Own goals']]],
+    ['Attack', [['shot_off', 'Shots (missed)'], ['shot_on', 'Shots on target'], ['corner', 'Corners'], ['offside', 'Offsides']]],
+    ['Defence', [['save', 'Saves'], ['interception', 'Interceptions'], ['tackle', 'Tackles']]],
+    ['Discipline', [['foul', 'Fouls'], ['yellow', 'Yellow cards'], ['red', 'Red cards']]],
+  ];
+  const ALL_CONTROLS = CONTROL_GROUPS.flatMap(([, l]) => l.map(([k]) => k));
+  const PRESETS = {
+    'Goals only': ['clock', 'goal', 'og'],
+    'Goals + assists': ['clock', 'goal', 'assist', 'og', 'yellow', 'red'],
+    'Standard': ['clock', 'possession', 'goal', 'assist', 'og', 'shot_off', 'shot_on', 'save', 'corner', 'yellow', 'red'],
+    'Full stats': ALL_CONTROLS,
+    'Possession only': ['possession'],
+  };
+  const orgAllows = k => { const c = S.tournament.scorerControls; return !c || !!c[k]; };
+  const controlsOn = () => ALL_CONTROLS.filter(orgAllows);
   const other = side => (side === 'home' ? 'away' : 'home');
   function possPct(m) {
     const p = m.poss; if (!p) return null;
@@ -727,6 +745,18 @@
         <button type="button" class="btn sm ghost" data-delteam="${t.id}" title="Delete team">${ic('x')}</button></form>`).join('') || '<div class="empty">No teams yet</div>'}</div></div>`;
   }
 
+  function scorerSettingsCard() {
+    const on = new Set(controlsOn());
+    const preset = Object.entries(PRESETS).find(([, l]) => l.length === on.size && l.every(k => on.has(k)))?.[0];
+    return `<form id="scorerctl" class="card pad stack" style="margin-top:16px">
+      <div><b>Scorer settings</b><div class="hint" style="margin-top:4px">Choose what every sideline scorer can enter. Turned-off controls disappear from their score pad. You (organiser) always have everything.</div></div>
+      <div class="preset-row">${Object.keys(PRESETS).map(n => `<button type="button" class="chip-btn ${preset === n ? 'on' : ''}" data-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+      ${CONTROL_GROUPS.map(([g, list]) => `<div class="ctl-group"><div class="sm-label">${g}</div><div class="ctl-grid">${list.map(([k, l, d]) => `
+        <label class="toggle"><input type="checkbox" name="${k}" ${on.has(k) ? 'checked' : ''}><span class="sw"></span><span class="tl">${l}${d ? `<small>${d}</small>` : ''}</span></label>`).join('')}</div></div>`).join('')}
+      <div class="hint" id="ctl-count">${on.size} of ${ALL_CONTROLS.length} controls on${preset ? ` · ${esc(preset)}` : ' · Custom'}</div>
+      <button class="btn green">${ic('check')}Save scorer settings</button></form>`;
+  }
+
   function adminSettings() {
     const T = S.tournament;
     return `<form id="settings" class="card pad stack"><b>Tournament details</b>
@@ -747,6 +777,7 @@
         <b style="margin-top:8px">Referees</b>
         <label class="f">One referee per line. Used when generating fixtures (rotated across matches) and in each match's referee picker.<textarea class="in" name="referees" rows="4" placeholder="John Mathew&#10;Ahmed Khan">${esc(refList().join('\n'))}</textarea></label>
         <button class="btn green">Save settings</button></form>
+      ${scorerSettingsCard()}
       <div class="card pad stack" style="margin-top:16px"><b>Backup & reset</b>
         <div style="font-size:13px;color:var(--muted)">Download a backup regularly during the tournament. Restore it if the server restarts and data is lost.</div>
         <div class="btn-row" style="margin:0"><button class="btn sec" id="backup">${ic('download')}Download backup</button>
@@ -966,7 +997,17 @@
   const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
   const seenLabel = sc => sc.lastSeen ? `Active ${ago(sc.lastSeen)}` : 'Not logged in yet';
   const scoreUrl = () => `${location.origin}${location.pathname}#/score`;
-  const scorerMsg = sc => `Hi ${sc.name}, you're a sideline scorer for *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Enter your PIN: *${sc.pin}*\n3. Pick your match and score it live.\n\nTap a player = all actions\nDouble-tap = shot (keeper: save)\nHold = goal`;
+  const scorerMsg = sc => `Hi ${sc.name}, you're a sideline scorer for *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Enter your PIN: *${sc.pin}*\n3. Pick your match and score it live.${scorerGuide()}`;
+  function scorerGuide() {
+    const on = k => orgAllows(k);
+    if (!PLAYER_ACTS.some(on)) return on('possession') ? '\n\nTap the team that has the ball to track possession.' : '';
+    const lines = ['Tap a player = actions'];
+    const d = [on('shot_off') && 'shot', on('save') && 'keeper: save'].filter(Boolean).join(', ');
+    if (d) lines.push('Double-tap = ' + d);
+    if (on('goal')) lines.push('Hold = goal');
+    if (on('possession')) lines.push('Tap a team under "Who has the ball?" for possession');
+    return '\n\n' + lines.join('\n');
+  }
 
   function adminScorersTab() {
     const list = adminScorers || [];
@@ -974,6 +1015,7 @@
     const assigned = id => S.matches.filter(m => m.scorerId === id);
     return `<div class="card pad stack"><b>Sideline scorers</b>
         <div class="hint">Add a person for each ground. They get a 4-digit PIN, open <b>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</b> on their phone and can only score the matches you give them. You can still edit everything they enter.</div>
+        <div class="ctl-summary">${ic('sliders', 'sm')}<span>Scorers can enter: <b>${controlsOn().length === ALL_CONTROLS.length ? 'everything' : controlsOn().length ? controlsOn().length + ' of ' + ALL_CONTROLS.length + ' controls' : 'nothing (view only)'}</b></span><button type="button" class="btn ghost sm" data-atab="settings" id="to-scset">Change</button></div>
         <form id="addscorer" style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" name="name" placeholder="Scorer name (required), e.g. Rahul – Pitch 1" required minlength="2" maxlength="60" autocomplete="off" style="flex:1 1 200px"><button class="btn green">${ic('plus')}Add scorer</button></form></div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Scorers (${list.length})</h2></div>
       ${list.length ? `<div class="kick-all-row"><button class="btn ghost sm" id="kick-all">${ic('logout')}Log out all scorers</button></div>` : ''}
@@ -1003,6 +1045,8 @@
       if (name.length < 2) { toast('Scorer name is required'); f.elements.namedItem('name').focus(); return; }
       await api('addScorer', { name }); await loadScorers(); toast('Scorer added');
     };
+    const ts = document.getElementById('to-scset');
+    if (ts) ts.onclick = () => { adminTab = 'settings'; render(); document.getElementById('scorerctl')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     const ka = document.getElementById('kick-all');
     if (ka) ka.onclick = async () => { if (!confirm('Log out ALL scorers now? They can log in again with their PIN.')) return; await api('kickAllScorers'); await loadScorers(); toast('All scorers logged out'); };
     $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
@@ -1155,7 +1199,13 @@
         || (scorer ? '<div class="card"><div class="empty">No matches assigned to you yet.<br>Ask the organiser to assign you.</div></div>' : '')}`;
   }
 
+  // On the pad a scorer gets only the controls the organiser allows; the organiser gets everything.
+  const padCan = (m, k) => (scorer && m.scorerId === scorer.id) ? orgAllows(k) : true;
+  const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
+  const dblAction = (m, gk) => gk ? (padCan(m, 'save') ? 'save' : null) : (padCan(m, 'shot_off') ? 'shot_off' : null);
   function viewPad(m) {
+    const can = k => padCan(m, k);
+    const anyPlayer = PLAYER_ACTS.some(can);
     const next = { scheduled: ['1h', 'play', 'Kick off', 'green'], '1h': ['ht', 'pause', 'Half time', 'dark'], ht: ['2h', 'play', 'Start 2nd half', 'green'], '2h': ['ft', 'flag', 'Full time', 'dark'], ft: null }[m.status];
     const pp = possPct(m);
     const col = side => {
@@ -1165,10 +1215,10 @@
       const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
       return `<div class="pcol">
         <div class="pcol-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
-        ${starters.map(tile).join('')}
+        ${anyPlayer ? `${starters.map(tile).join('')}
         ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
-        <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>
-        <div class="team-acts"><button class="btn sec sm" data-tact="corner|${side}">${ic('flag')}Corner</button><button class="btn sec sm" data-tact="offside|${side}">${ic('flag')}Offside</button></div>
+        <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>` : ''}
+        ${can('corner') || can('offside') ? `<div class="team-acts">${can('corner') ? `<button class="btn sec sm" data-tact="corner|${side}">${ic('flag')}Corner</button>` : ''}${can('offside') ? `<button class="btn sec sm" data-tact="offside|${side}">${ic('flag')}Offside</button>` : ''}</div>` : ''}
       </div>`;
     };
     const recent = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6);
@@ -1180,18 +1230,27 @@
         <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       </div>
       <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
-      ${next ? `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>` : `<div class="hint" style="text-align:center;margin:8px 0">Full time. You can still fix events below.</div>`}
-      <div class="poss ${live ? '' : 'off'}">
+      ${!can('clock') ? `<div class="hint pad-note">${ic('clock', 'sm')}${m.status === 'scheduled' ? 'Waiting for the organiser to start the match' : 'The organiser controls the match clock'}</div>`
+        : next ? `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>` : `<div class="hint" style="text-align:center;margin:8px 0">Full time. You can still fix events below.</div>`}
+      ${can('possession') ? `<div class="poss ${live ? '' : 'off'}">
         <div class="poss-lbl"><span>Who has the ball?</span><span data-poss>${pp ? `${pp.home}% – ${pp.away}%` : ''}</span></div>
         <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
-      </div>
-      <div class="gesture-help"><span>${ic('hand', 'sm')}<b>Tap</b> all actions</span><span><b>Double-tap</b> shot · keeper: save</span><span><b>Hold</b> goal</span></div>
-      <div class="pcols" id="pcols">${col('home')}${col('away')}</div>
+      </div>` : ''}
+      ${anyPlayer ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
+      ${anyPlayer || can('corner') || can('offside') ? `<div class="pcols" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
       <div class="section" style="margin-top:18px"><div class="section-head"><h2>Recent</h2>${m.events.length > 6 ? `<span class="hint">${m.events.length} total</span>` : ''}</div>
         <div class="card">${recent.map(e => `<div class="ev-item"><span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
           <div class="grow"><b>${esc(EV_LABEL[e.type])}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(shortName(e.assist))})</span>` : ''}<div class="sm">${e.minute != null ? e.minute + "'" : ''}</div></div>
-          <button class="btn ghost sm" data-undo-ev="${e.id}" aria-label="Delete">${ic('x')}</button></div>`).join('') || '<div class="empty">Nothing yet. Tap a player to start.</div>'}</div></div>
+          ${can(e.type) ? `<button class="btn ghost sm" data-undo-ev="${e.id}" aria-label="Delete">${ic('x')}</button>` : ''}</div>`).join('') || `<div class="empty">Nothing yet.${anyPlayer ? ' Tap a player to start.' : ''}</div>`}</div></div>
     </div>`;
+  }
+
+  function gestureHelp(m) {
+    const can = k => padCan(m, k), out = [['Tap', 'all actions']];
+    const d = [can('shot_off') && 'shot', can('save') && 'keeper: save'].filter(Boolean).join(' · ');
+    if (d) out.push(['Double-tap', d]);
+    if (can('goal')) out.push(['Hold', 'goal']);
+    return out;
   }
 
   // Undo toast with an action button
@@ -1220,7 +1279,7 @@
     if (!eventId) return;
     const m = S.matches.find(x => x.id === mid);
     const mates = padPlayers(m, side).filter(p => p.id !== tile.dataset.pid);
-    if (!mates.length) return;
+    if (!mates.length || !padCan(m, 'assist')) return;
     openModal(`<h3>Goal${tile.dataset.name ? ' — ' + esc(shortName(tile.dataset.name)) : ''}</h3><div class="hint" style="margin:-8px 0 12px">Who assisted?</div>
       <div class="assist-grid">${mates.filter(p => !p.bench).concat(mates.filter(p => p.bench)).map(p => `<button class="btn sec" data-ast="${p.id}" data-astname="${esc(p.name)}"><span class="no sm" style="background:${esc(team(m[side])?.color || '#888')}">${esc(p.number || '')}</span>${esc(shortName(p.name))}</button>`).join('')}</div>
       <div class="actions"><button class="btn dark" data-close style="flex:1">No assist</button></div>`);
@@ -1239,9 +1298,11 @@
       ['foul', 'whistle', 'Foul'], ['yellow', null, 'Yellow card'], ['red', null, 'Red card'], ['og', 'ball', 'Own goal'],
     ];
     if (gk) acts.unshift(acts.splice(3, 1)[0]);
+    const shown = acts.filter(([t]) => padCan(m, t));
+    if (!shown.length) return;
     openModal(`<div class="sheet-head"><span class="no" style="background:${esc(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
         <div><h3 style="margin:0">${esc(tile.dataset.name || 'Other player')}</h3><div class="hint">${esc(team(m[side])?.name || '')}</div></div></div>
-      <div class="act-grid">${acts.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
+      <div class="act-grid">${shown.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close style="flex:1">Cancel</button></div>`);
     document.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
       const t = b.dataset.act;
@@ -1297,7 +1358,7 @@
         if (!press) return;
         press.long = true; tile.classList.remove('pressed'); tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 500);
         clearTimeout(tapTimer); last = { key: null, t: 0 };
-        goalFlow(id, tile);
+        if (padCan(m, 'goal')) goalFlow(id, tile); else actionSheet(id, tile);
       }, 550) };
     });
     pad.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); });
@@ -1310,7 +1371,8 @@
       if (last.key === key && now - last.t < 320) {
         clearTimeout(tapTimer); last = { key: null, t: 0 };
         tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 400);
-        record(id, tile.dataset.side, tile.dataset.gk ? 'save' : 'shot_off', tile);
+        const dbl = dblAction(m, !!tile.dataset.gk);
+        if (dbl) record(id, tile.dataset.side, dbl, tile); else actionSheet(id, tile);
       } else {
         last = { key, t: now };
         tapTimer = setTimeout(() => { last = { key: null, t: 0 }; actionSheet(id, tile); }, 320);
@@ -1433,6 +1495,26 @@
       };
     };
 
+    const scf = document.getElementById('scorerctl');
+    if (scf) {
+      const count = () => { const n = ALL_CONTROLS.filter(k => scf.elements.namedItem(k).checked).length; document.getElementById('ctl-count').textContent = `${n} of ${ALL_CONTROLS.length} controls on · unsaved`; scf.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('on')); };
+      scf.querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+        if (cb.name === 'assist' && cb.checked) scf.elements.namedItem('goal').checked = true; // assists need goals
+        if (cb.name === 'goal' && !cb.checked) scf.elements.namedItem('assist').checked = false;
+        count();
+      });
+      scf.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
+        const set = new Set(PRESETS[b.dataset.preset]);
+        ALL_CONTROLS.forEach(k => { scf.elements.namedItem(k).checked = set.has(k); });
+        count(); b.classList.add('on');
+      });
+      scf.onsubmit = async e => {
+        e.preventDefault();
+        const controls = Object.fromEntries(ALL_CONTROLS.map(k => [k, scf.elements.namedItem(k).checked]));
+        if (!Object.values(controls).some(Boolean) && !confirm('Turn off ALL scorer controls? Scorers will only be able to view their matches.')) return;
+        await api('setScorerControls', { controls }); toast('Scorer settings saved');
+      };
+    }
     const st = document.getElementById('settings');
     if (st) {
       st.onsubmit = async e => { e.preventDefault(); await api('saveTournament', { tournament: Object.fromEntries(new FormData(st)) }); toast('Settings saved'); };
