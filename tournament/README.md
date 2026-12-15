@@ -56,10 +56,24 @@ ADMIN_PASSWORD=yourpassword npm start   # http://localhost:3000
 ```
 First start loads demo data. Admin › Settings › **Start empty tournament** to clear it.
 
-## Deploy (Render)
-1. render.com → **New › Blueprint** → pick this repo → it reads `render.yaml` and creates `tournament-live`.
-2. Enter `ADMIN_PASSWORD` when asked.
-3. Share the `https://tournament-live-xxxx.onrender.com` link.
+## Deploy
+**Recommended: GitHub → Vercel + Supabase.** Follow **[DEPLOY.md](DEPLOY.md)** (about 15 minutes, once).
+
+| Option | Hosting | Data | Live updates |
+|---|---|---|---|
+| **Vercel + Supabase** | Vercel serverless (`api/index.js`) | Supabase Postgres, row-locked writes | Supabase Realtime ping, with CDN-cached scores |
+| Render / any server | `npm start` (`server.js`) | JSON file, or Postgres via `DATABASE_URL` | Socket.IO |
+
+### Code layout
+| File | Purpose |
+|---|---|
+| `lib/core.js` | All tournament rules and actions (no I/O) |
+| `lib/store.js` | Storage: JSON file, or Postgres with `SELECT … FOR UPDATE` |
+| `lib/app.js` | HTTP API shared by both hosts |
+| `lib/realtime.js` | Supabase Realtime broadcast |
+| `api/index.js` + `vercel.json` | Vercel entry point |
+| `server.js` | Local / Render entry point (Socket.IO) |
+| `public/` | The website (phone-first) |
 
 ## Database (permanent storage)
 The whole tournament is stored as **one JSON document**.
@@ -79,6 +93,7 @@ The table `tournament_state` is created automatically. Backups (Admin › Settin
 | Env var | Default | Purpose |
 |---|---|---|
 | `ADMIN_PASSWORD` | `admin` | Admin login — **always set this** |
-| `DATABASE_URL` | — | Postgres connection string. Set it for permanent storage |
+| `DATABASE_URL` / `POSTGRES_URL` | — | Postgres connection string (Supabase transaction pooler on Vercel) |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | — | Supabase Realtime for instant updates on Vercel |
 | `DATA_FILE` | `./data/tournament.json` | File storage when no database is set |
 | `PORT` | `3000` | Server port |

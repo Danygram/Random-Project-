@@ -68,16 +68,50 @@
   document.getElementById('share-btn').innerHTML = ic('share') + '<span>Share</span>';
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // ------------------------------------------------------------------ socket
-  const socket = io();
-  socket.on('state', st => {
+  // ------------------------------------------------------------------ live updates
+  // Local/Render: Socket.IO pushes the whole state. Vercel: Supabase Realtime sends a tiny
+  // "changed" ping with the new version and we fetch it (CDN-cached per version).
+  // Either way we also re-check in the background, so nobody is ever stuck on old scores.
+  function applyState(st) {
+    if (!st || !st.tournament) return;
+    if (S && (st.updatedAt || 0) <= (S.updatedAt || 0)) return; // ignore old or duplicate copies
     S = st;
     document.title = S.tournament.name + ' — Live';
     document.getElementById('brand-name').textContent = S.tournament.name;
     scheduleRender();
-  });
-  socket.on('disconnect', () => document.getElementById('conn').classList.remove('hidden'));
-  socket.on('connect', () => document.getElementById('conn').classList.add('hidden'));
+  }
+  async function fetchState(query = '') {
+    try { const res = await fetch('/api/state' + query); if (res.ok) applyState(await res.json()); } catch {}
+  }
+  const fresh = () => fetchState('?fresh=' + Date.now());
+  const conn = online => document.getElementById('conn').classList.toggle('hidden', online);
+  const loadScript = src => new Promise((ok, bad) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = bad; document.head.appendChild(el); });
+  // Background check: slow while realtime is healthy, every 5 s when it isn't.
+  let every = 5000;
+  (function loop() { setTimeout(() => { if (document.visibilityState === 'visible') fetchState(); loop(); }, every); })();
+  (async () => {
+    const cfg = await fetch('/api/config').then(x => x.json()).catch(() => ({ realtime: 'poll' }));
+    try {
+      if (cfg.realtime === 'socket') {
+        await loadScript('/socket.io/socket.io.js');
+        const socket = io();
+        socket.on('state', applyState);
+        socket.on('disconnect', () => { conn(false); every = 5000; });
+        socket.on('connect', () => { conn(true); every = 60000; fresh(); });
+      } else if (cfg.realtime === 'supabase') {
+        await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
+        const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: false } });
+        client.channel(cfg.channel)
+          .on('broadcast', { event: 'changed' }, ({ payload }) => { if (!S || payload.v > S.updatedAt) fetchState('?v=' + payload.v); })
+          .subscribe(status => {
+            if (status === 'SUBSCRIBED') { conn(true); every = 30000; fresh(); }
+            else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { every = 5000; } // keep scores flowing by polling
+          });
+      }
+    } catch { every = 5000; } // realtime unavailable: frequent checks instead
+  })();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fresh(); });
+  window.addEventListener('online', fresh);
 
   function scheduleRender() {
     const a = document.activeElement;
@@ -606,6 +640,7 @@
     const out = await res.json().catch(() => ({}));
     if (res.status === 401) { token = ''; localStorage.removeItem('tl_admin'); render(); }
     if (!res.ok) { toast(out.error || 'Error'); throw new Error(out.error); }
+    await fresh(); // show the change straight away, before the realtime ping arrives
     return out;
   }
 
@@ -1116,7 +1151,7 @@
     draw();
   }
 
-  async function refreshState() { try { S = await fetch('/api/state').then(x => x.json()); } catch {} }
+  async function refreshState() { await fresh(); }
 
   // ================================================================== SIDELINE SCORE PAD
   // Scorers log in with a 4-digit PIN and see only their assigned matches.
@@ -1134,6 +1169,7 @@
     const out = await res.json().catch(() => ({}));
     if (res.status === 401 && useScorer) { kickedOut(out.error); }
     if (!res.ok) { if (res.status !== 401) toast(out.error || 'Could not save'); return null; } // failures are shown, never thrown
+    fresh();
     return out;
   }
   function kickedOut(msg) {
@@ -1534,6 +1570,6 @@
     }
   }
 
-  // initial fetch in case socket is slow
-  fetch('/api/state').then(r => r.json()).then(st => { if (!S) { S = st; document.getElementById('brand-name').textContent = S.tournament.name; render(); } }).catch(() => {});
+  // first load
+  fetchState();
 })();
