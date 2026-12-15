@@ -61,6 +61,9 @@
     list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
     pad: '<rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M10 18h4"/>',
     hand: '<path d="M7 11V5.5a1.5 1.5 0 0 1 3 0V10M10 9.5v-6a1.5 1.5 0 0 1 3 0V10M13 10V5a1.5 1.5 0 0 1 3 0v6M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L3.6 15a1.5 1.5 0 0 1 2.4-1.8L7 14.5"/>',
+    form: '<rect x="4.5" y="3" width="15" height="18" rx="2.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
+    phone: '<path d="M5 4h3.5l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5L15 13l4 1.5V18a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2Z"/>',
+    church: '<path d="M12 2v4M10 4h4M6 21V11l6-4 6 4v10M3 21h18M10 21v-4a2 2 0 0 1 4 0v4"/>',
     lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
   };
   const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -76,6 +79,7 @@
     if (!st || !st.tournament) return;
     if (S && (st.updatedAt || 0) <= (S.updatedAt || 0)) return; // ignore old or duplicate copies
     S = st;
+    if (token && route().name === 'admin') loadRegsSoon(); // new sign-ups appear without a reload
     document.title = S.tournament.name + ' — Live';
     document.getElementById('brand-name').textContent = S.tournament.name;
     scheduleRender();
@@ -114,6 +118,7 @@
   window.addEventListener('online', fresh);
 
   function scheduleRender() {
+    if (route().name === 'register' && document.getElementById('regform')) return; // keep what they've typed
     const a = document.activeElement;
     if (route().name === 'admin' && a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { pendingRender = true; return; }
     if (!document.getElementById('modal').classList.contains('hidden') && ['admin', 'score'].includes(route().name)) { pendingRender = true; return; }
@@ -367,7 +372,7 @@
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
     return { name: parts[0] || 'home', id: parts[1] };
   }
-  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+  window.addEventListener('hashchange', () => { if (typeof regDone !== 'undefined' && route().name !== 'register') regDone = null; window.scrollTo(0, 0); render(); });
 
   const NAV = [
     ['home', 'home', 'Home'], ['matches', 'calendar', 'Matches'], ['standings', 'table', 'Table'], ['bracket', 'trophy', 'Bracket'], ['stats', 'chart', 'Stats'],
@@ -386,7 +391,7 @@
     const r = route();
     document.body.classList.toggle('scorer-mode', r.name === 'score');
     if (r.name === 'score') { $app.innerHTML = viewScore(r.id); bindScore(r.id); return; }
-    const views = { home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
+    const views = { register: viewRegister, home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
     $app.innerHTML = (views[r.name] || viewHome)(r.id) + (r.name === 'admin' ? '' : `<footer class="foot">Scores update live &nbsp;·&nbsp; <a href="#/teams">All teams</a> &nbsp;·&nbsp; <a href="#/admin">Organiser login</a></footer>`);
     bindView(r);
   }
@@ -418,6 +423,7 @@
       ${live.length ? `<section class="section" id="live"><div class="section-head"><h2><span class="live-badge">LIVE</span> Now playing</h2></div>
         <div class="live-grid">${live.map(liveCard).join('')}</div></section>` : ''}
       ${T.announcement ? `<div class="announce">${ic('megaphone')}<div>${esc(T.announcement)}</div></div>` : ''}
+      ${T.regOpen ? `<a class="reg-card" href="#/register"><div class="reg-ic">${ic('form')}</div><div class="grow"><b>Team registration is open</b><span>${T.regDeadline ? 'Closes ' + esc(T.regDeadline) : 'Sign your team up in 2 minutes'}${T.regFee ? ' · ' + esc(T.regFee) : ''}</span></div><span class="btn green sm">Register</span></a>` : ''}
       <div class="share-card"><div><h3>${ic('share')}Share this tournament</h3><p>Send the link to players and fans. It opens straight to live scores, fixtures and the table.</p></div>
         <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>
       <section class="section"><div class="section-head"><h2>Up next</h2><a href="#/matches">All matches${ic('arrow')}</a></div>
@@ -500,7 +506,7 @@
 
   function viewTeams() {
     return `<div class="section-head"><h2>Teams</h2></div><div class="card">${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `
-      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${t.group ? 'Group ' + esc(t.group) : ''}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
+      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? 'Group ' + esc(t.group) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
   }
 
   function viewTeam(id) {
@@ -512,7 +518,7 @@
     const r = st[pos];
     const sc = scorers().filter(x => x.team === id && x.goals).sort((a, b) => b.goals - a.goals);
     return `<section class="hero"><div style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:44px;height:44px;border-radius:12px;background:${esc(t.color)}"></span>
-      <div><h1>${esc(t.name)}</h1><div class="sub">${t.group ? `Group ${esc(t.group)}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : ''}</div></div></div>
+      <div><h1>${esc(t.name)}</h1><div class="sub">${[t.group ? `Group ${esc(t.group)}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div></div>
       ${r ? `<div class="stats-row"><div class="stat"><b>${r.pts}</b><span>Points</span></div><div class="stat"><b>${r.w}-${r.d}-${r.l}</b><span>W-D-L</span></div><div class="stat"><b>${r.gf}:${r.ga}</b><span>Goals</span></div></div>` : ''}
       </section>
       <div class="section"><div class="section-head"><h2>Matches</h2></div><div class="card">${ms.map(matchRow).join('') || '<div class="empty">No matches</div>'}</div></div>
@@ -652,6 +658,7 @@
       <a href="#/" class="back-link">${ic('back', 'sm')}Back to site</a></div>`;
     const tabs = [['live', 'radio', 'Live'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['scorers', 'pad', 'Scorers'], ['settings', 'sliders', 'Settings']];
     if (adminScorers === null) loadScorers();
+    if (adminRegs === null) loadRegs();
     const body = { live: adminLive, matches: adminMatches, teams: adminTeams, scorers: adminScorersTab, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
       <div class="admin-head"><h2>Organiser</h2>
@@ -659,7 +666,7 @@
       <form id="tname" class="card pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
         <label class="f" style="flex:1 1 220px">Tournament name<input class="in" name="name" value="${esc(S.tournament.name)}" required placeholder="e.g. Champions Cup 2026"></label>
         <button class="btn green">Save name</button></form>
-      <div class="admin-tabs">${tabs.map(([k, i, l]) => `<button data-atab="${k}" class="${adminTab === k ? 'active' : ''}">${ic(i)}${l}</button>`).join('')}</div>${body}`;
+      <div class="admin-tabs">${tabs.map(([k, i, l]) => `<button data-atab="${k}" class="${adminTab === k ? 'active' : ''}">${ic(i)}${l}${k === 'teams' && pendingRegs() ? `<i class="tab-badge">${pendingRegs()}</i>` : ''}</button>`).join('')}</div>${body}`;
   }
 
   function adminLive() {
@@ -763,7 +770,7 @@
 
   function adminTeams() {
     const palette = ['#e53935', '#1e88e5', '#43a047', '#f9a825', '#8e24aa', '#fb8c00', '#00897b', '#37474f', '#d81b60', '#3949ab'];
-    return `<div class="card pad stack"><b>Add team</b><form id="addteam" style="display:flex;gap:8px;flex-wrap:wrap">
+    return `${regsSection()}<div class="card pad stack"><b>Add team</b><form id="addteam" style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="color-in" type="color" name="color" value="${palette[S.teams.length % palette.length]}">
         <input class="in" name="name" placeholder="Team name" required style="flex:2 1 160px">
         <input class="in" name="group" placeholder="Group (A)" style="flex:1 1 80px" value="${esc(groups()[0] || 'A')}">
@@ -812,6 +819,7 @@
         <b style="margin-top:8px">Referees</b>
         <label class="f">One referee per line. Used when generating fixtures (rotated across matches) and in each match's referee picker.<textarea class="in" name="referees" rows="4" placeholder="John Mathew&#10;Ahmed Khan">${esc(refList().join('\n'))}</textarea></label>
         <button class="btn green">Save settings</button></form>
+      ${regSettingsCard()}
       ${scorerSettingsCard()}
       <div class="card pad stack" style="margin-top:16px"><b>Backup & reset</b>
         <div style="font-size:13px;color:var(--muted)">Download a backup regularly during the tournament. Restore it if the server restarts and data is lost.</div>
@@ -1017,6 +1025,180 @@
       await api('saveStats', { id: mid, stats: out }); closeModal(); toast('Stats saved');
     };
     const c = document.getElementById('st-clear'); if (c) c.onclick = async () => { await api('saveStats', { id: mid, stats: null }); closeModal(); };
+  }
+
+  // ================================================================== TEAM REGISTRATION
+  const regUrl = () => `${location.origin}${location.pathname}#/register`;
+  let regDraft = null, regDone = null;
+  function newDraft() {
+    const n = Math.max(S.tournament.playersPerSide || 7, 1);
+    return { team: '', org: '', color: '#1e88e5', captain: '', phone: '', email: '', notes: '', agree: false, players: Array.from({ length: n }, (_, i) => ({ number: String(i + 1), name: '', pos: i === 0 ? 'GK' : '' })) };
+  }
+  function viewRegister() {
+    const T = S.tournament;
+    if (regDone) {
+      const msg = `Hi, we've registered *${regDone.team}* for ${T.name}. Reference: ${regDone.ref}.`;
+      return `<div class="reg-wrap"><div class="card pad reg-done">
+        <div class="done-ic">${ic('check')}</div>
+        <h2>Registration received</h2>
+        <p class="hint">${esc(regDone.team)} is waiting for the organiser's approval.</p>
+        <div class="ref">Reference <b>${esc(regDone.ref)}</b></div>
+        ${T.regFee ? `<div class="fee-box">${ic('alert', 'sm')}<span><b>Registration fee:</b> ${esc(T.regFee)}</span></div>` : ''}
+        <div class="btn-row" style="justify-content:center">
+          ${T.regContact ? `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${esc(T.regContact.replace(/\D/g, ''))}?text=${encodeURIComponent(msg)}">${ic('chat')}Message the organiser</a>` : ''}
+          <a class="btn sec" href="#/" id="reg-home">${ic('home')}Back to tournament</a></div></div></div>`;
+    }
+    if (!T.regOpen) return `<div class="reg-wrap"><div class="card pad reg-done"><div class="done-ic off">${ic('lock')}</div><h2>Registration is closed</h2>
+      <p class="hint">${T.regContact ? 'Questions? Message the organiser.' : 'Check back later or ask the organiser.'}</p>
+      <div class="btn-row" style="justify-content:center">${T.regContact ? `<a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${esc(T.regContact.replace(/\D/g, ''))}">${ic('chat')}WhatsApp organiser</a>` : ''}<a class="btn sec" href="#/">Back to tournament</a></div></div></div>`;
+    const d = regDraft || (regDraft = newDraft());
+    const min = T.playersPerSide || 1, max = T.squadMax || 40;
+    const sw = ['#e53935', '#1e88e5', '#43a047', '#f9a825', '#8e24aa', '#fb8c00', '#00897b', '#0a0a0a', '#ffffff', '#d81b60'];
+    return `<div class="reg-wrap">
+      <section class="hero reg-hero"><div class="eyebrow"><i></i>Team registration</div><h1>${esc(T.name)}</h1>
+        <div class="meta"><span class="chip">${ic('users')}${formatLabel(T.playersPerSide || 7)}</span>${T.regDeadline ? `<span class="chip">${ic('clock')}Closes ${esc(T.regDeadline)}</span>` : ''}${T.location ? `<span class="chip">${ic('pin')}${esc(T.location)}</span>` : ''}</div></section>
+      ${T.regFee ? `<div class="fee-box">${ic('alert', 'sm')}<span><b>Registration fee:</b> ${esc(T.regFee)}</span></div>` : ''}
+      <form id="regform" class="stack" novalidate>
+        <div class="card pad stack"><div class="reg-step"><span>1</span>Team</div>
+          <label class="f">Team name *<input class="in" name="team" value="${esc(d.team)}" maxlength="40" placeholder="e.g. St. Mary's Youth" autocomplete="off"></label>
+          <label class="f"><span>Church / parish / group <span class="opt">· optional</span></span><input class="in" name="org" value="${esc(d.org)}" maxlength="60" placeholder="e.g. St. Mary's Church, Manama"></label>
+          <div><label class="f">Team colour</label><div class="swatches">${sw.map(c => `<button type="button" class="swatch ${d.color === c ? 'on' : ''}" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}<input type="color" class="color-in" name="color" value="${esc(d.color)}" aria-label="Custom colour"></div></div>
+        </div>
+        <div class="card pad stack"><div class="reg-step"><span>2</span>Captain</div>
+          <label class="f">Captain's name *<input class="in" name="captain" value="${esc(d.captain)}" maxlength="60" autocomplete="name"></label>
+          <label class="f">WhatsApp / phone *<input class="in" name="phone" type="tel" value="${esc(d.phone)}" inputmode="tel" placeholder="+973 3xxx xxxx" autocomplete="tel"></label>
+          <label class="f"><span>Email <span class="opt">· optional</span></span><input class="in" name="email" type="email" value="${esc(d.email)}" autocomplete="email"></label>
+          <div class="hint">Only the organiser sees these details.</div>
+        </div>
+        <div class="card pad stack"><div class="reg-step"><span>3</span>Players <span class="opt" id="pcount">${d.players.filter(p => p.name.trim()).length} added · min ${min}, max ${max}</span></div>
+          <div class="reg-players" id="regplayers">${regPlayerRows(d)}</div>
+          <button type="button" class="btn sec" id="reg-addp" ${d.players.length >= max ? 'disabled' : ''}>${ic('plus')}Add player</button>
+        </div>
+        <div class="card pad stack"><div class="reg-step"><span>4</span>Confirm</div>
+          ${T.regRules ? `<div class="rules-box">${esc(T.regRules)}</div>` : ''}
+          <label class="f"><span>Anything the organiser should know? <span class="opt">· optional</span></span><textarea class="in" name="notes" rows="2" maxlength="500">${esc(d.notes)}</textarea></label>
+          <label class="agree"><input type="checkbox" name="agree" ${d.agree ? 'checked' : ''}><span>${T.regRules ? 'We agree to the rules above' : 'We agree to play by the tournament rules and the referee’s decisions'}</span></label>
+        </div>
+        <button class="btn green reg-submit" id="reg-submit">${ic('check')}Submit registration</button>
+      </form></div>`;
+  }
+  const regPlayerRows = d => d.players.map((p, i) => `<div class="rp-row" data-i="${i}">
+      <input class="in rp-no" name="pno" value="${esc(p.number)}" inputmode="numeric" maxlength="3" placeholder="#" aria-label="Shirt number">
+      <input class="in" name="pname" value="${esc(p.name)}" maxlength="60" placeholder="${i === 0 ? 'Goalkeeper name' : 'Player ' + (i + 1)}" aria-label="Player name">
+      <select class="in rp-pos" name="ppos" aria-label="Position">${['', 'GK', 'DF', 'MF', 'FW'].map(x => `<option value="${x}" ${p.pos === x ? 'selected' : ''}>${x || 'Pos'}</option>`).join('')}</select>
+      <button type="button" class="btn ghost sm" data-rp-rm="${i}" aria-label="Remove player">${ic('x')}</button></div>`).join('');
+
+  function bindRegister() {
+    const f = document.getElementById('regform');
+    const home = document.getElementById('reg-home'); if (home) home.onclick = () => { regDone = null; };
+    if (!f) return;
+    const d = regDraft, T = S.tournament, max = T.squadMax || 40;
+    const sync = () => {
+      for (const k of ['team', 'org', 'captain', 'phone', 'email', 'notes']) d[k] = f.elements.namedItem(k).value;
+      d.color = f.elements.namedItem('color').value; d.agree = f.elements.namedItem('agree').checked;
+      f.querySelectorAll('.rp-row').forEach(row => { const p = d.players[+row.dataset.i]; p.number = row.querySelector('[name=pno]').value; p.name = row.querySelector('[name=pname]').value; p.pos = row.querySelector('[name=ppos]').value; });
+      document.getElementById('pcount').textContent = `${d.players.filter(p => p.name.trim()).length} added · min ${T.playersPerSide || 1}, max ${max}`;
+    };
+    const redrawPlayers = () => { document.getElementById('regplayers').innerHTML = regPlayerRows(d); bindRows(); document.getElementById('reg-addp').disabled = d.players.length >= max; sync(); };
+    const bindRows = () => f.querySelectorAll('[data-rp-rm]').forEach(b => b.onclick = () => { sync(); d.players.splice(+b.dataset.rpRm, 1); redrawPlayers(); });
+    bindRows();
+    f.addEventListener('input', sync); f.addEventListener('change', sync);
+    f.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { f.elements.namedItem('color').value = b.dataset.color; f.querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === b)); sync(); });
+    document.getElementById('reg-addp').onclick = () => {
+      sync(); d.players.push({ number: String(d.players.length + 1), name: '', pos: '' }); redrawPlayers();
+      const ins = f.querySelectorAll('[name=pname]'); ins[ins.length - 1]?.focus();
+    };
+    f.onsubmit = async e => {
+      e.preventDefault(); sync();
+      const bad = (name, msg) => { toast(msg); const el = f.elements.namedItem(name); el?.focus?.(); el?.classList?.add('err'); return true; };
+      f.querySelectorAll('.err').forEach(x => x.classList.remove('err'));
+      if (d.team.trim().length < 2 && bad('team', 'Team name is required')) return;
+      if (d.captain.trim().length < 2 && bad('captain', "Captain's name is required")) return;
+      if (d.phone.replace(/\D/g, '').length < 7 && bad('phone', 'Enter a WhatsApp / phone number')) return;
+      const players = d.players.filter(p => p.name.trim());
+      if (players.length < (T.playersPerSide || 1)) { toast(`Add at least ${T.playersPerSide} players`); f.querySelector('[name=pname]:placeholder-shown')?.focus(); return; }
+      if (!d.agree) { toast('Please tick the agreement'); return; }
+      const btn = document.getElementById('reg-submit'); btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        const res = await fetch('/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...d, players }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) { toast(out.error || 'Could not send. Try again.'); btn.disabled = false; btn.innerHTML = ic('check') + 'Submit registration'; return; }
+        regDone = { ref: out.ref, team: d.team.trim() }; regDraft = null;
+        window.scrollTo(0, 0); render();
+      } catch { toast('No connection. Try again.'); btn.disabled = false; btn.innerHTML = ic('check') + 'Submit registration'; }
+    };
+  }
+
+  // ---- organiser side
+  let adminRegs = null;
+  async function loadRegs() {
+    adminRegs = adminRegs || [];
+    try { const res = await fetch('/api/admin/registrations', { headers: { 'x-admin-token': token } }); if (res.ok) { adminRegs = await res.json(); scheduleRender(); } } catch {}
+  }
+  let regsTimer = null;
+  function loadRegsSoon() { if (!regsTimer) regsTimer = setTimeout(() => { regsTimer = null; loadRegs(); }, 400); }
+  const pendingRegs = () => (adminRegs || []).filter(r => r.status === 'pending').length;
+  function regsSection() {
+    const list = (adminRegs || []).slice().sort((a, b) => ({ pending: 0, approved: 1, rejected: 2 }[a.status] - { pending: 0, approved: 1, rejected: 2 }[b.status]) || b.at - a.at);
+    const T = S.tournament;
+    const head = `<div class="section-head"><h2>Registrations${pendingRegs() ? ` <span class="tab-badge static">${pendingRegs()} new</span>` : ''}</h2>
+      <span class="hint">${T.regOpen ? 'Open' : 'Closed'} · <a href="#/admin" id="to-regset">settings</a></span></div>`;
+    if (!list.length) return `<div class="section">${head}<div class="card pad hint">${T.regOpen ? `No registrations yet. Share the link: <b>${esc(regUrl().replace(/^https?:\/\//, ''))}</b>` : 'Registration is closed. Open it in Settings → Team registration to let captains sign up themselves.'}</div></div>`;
+    const groups = [...new Set(S.teams.map(t => t.group).filter(Boolean))].sort();
+    return `<div class="section">${head}${list.map(r => `<div class="card reg-item ${r.status}">
+      <div class="ri-top"><span class="dot lg" style="background:${esc(r.color)}"></span>
+        <div class="grow"><b>${esc(r.team)}</b><div class="sm">${r.org ? esc(r.org) + ' · ' : ''}${r.players.length} players · ${ago(r.at)} · ref ${esc(r.ref)}</div></div>
+        <span class="st-badge ${r.status}">${r.status === 'pending' ? 'New' : r.status === 'approved' ? 'Approved' : 'Rejected'}</span></div>
+      <div class="ri-contact">${ic('user', 'sm')}<span>${esc(r.captain)}</span>
+        <a class="btn sec sm" href="tel:${esc(r.phone)}">${ic('phone')}Call</a>
+        <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/${esc(r.phone.replace(/\D/g, ''))}?text=${encodeURIComponent(`Hi ${r.captain}, about ${r.team}'s registration for ${T.name} (ref ${r.ref}): `)}">${ic('chat')}WhatsApp</a></div>
+      ${r.email ? `<div class="sm ri-line">${esc(r.email)}</div>` : ''}
+      ${r.notes ? `<div class="ri-notes">“${esc(r.notes)}”</div>` : ''}
+      <details class="ri-players"><summary>Players (${r.players.length})${ic('chevron')}</summary><div>${r.players.map(p => `<span><b>${esc(p.number || '–')}</b> ${esc(p.name)} ${p.pos ? `<small>${p.pos}</small>` : ''}</span>`).join('')}</div></details>
+      <div class="ri-actions">
+        <label class="paid-tog"><input type="checkbox" data-paid="${r.id}" ${r.paid ? 'checked' : ''}><span class="sw"></span>Fee paid</label>
+        ${r.status === 'pending' ? `<input class="in ri-group" data-grp="${r.id}" list="grp-list" placeholder="Group" value="${esc(groups[0] || 'A')}" aria-label="Group">
+          <button class="btn green sm" data-approve="${r.id}">${ic('check')}Approve</button>
+          <button class="btn ghost sm" data-reject="${r.id}">${ic('x')}Reject</button>`
+        : `<button class="btn ghost sm" data-delreg="${r.id}">${ic('x')}Remove</button>`}
+      </div></div>`).join('')}<datalist id="grp-list">${groups.map(g => `<option>${g}</option>`).join('')}</datalist></div>`;
+  }
+  function bindRegs() {
+    const act = async (type, payload, msg) => { await api(type, payload); await loadRegs(); if (msg) toast(msg); };
+    $app.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => {
+      const g = $app.querySelector(`[data-grp="${b.dataset.approve}"]`)?.value || '';
+      act('approveRegistration', { id: b.dataset.approve, group: g }, 'Team approved and added');
+    });
+    $app.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => { if (confirm('Reject this registration?')) act('rejectRegistration', { id: b.dataset.reject }, 'Rejected'); });
+    $app.querySelectorAll('[data-delreg]').forEach(b => b.onclick = () => { if (confirm('Remove this registration from the list? (An approved team stays in the tournament.)')) act('deleteRegistration', { id: b.dataset.delreg }); });
+    $app.querySelectorAll('[data-paid]').forEach(cb => cb.onchange = () => act('setRegistrationPaid', { id: cb.dataset.paid, paid: cb.checked }, cb.checked ? 'Marked paid' : 'Marked unpaid'));
+    const ts = document.getElementById('to-regset');
+    if (ts) ts.onclick = e => { e.preventDefault(); adminTab = 'settings'; render(); document.getElementById('regset')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const rs = document.getElementById('regset');
+    if (rs) {
+      rs.onsubmit = async e => {
+        e.preventDefault();
+        const g = n => rs.elements.namedItem(n);
+        await api('saveTournament', { tournament: { regOpen: g('regOpen').checked, regDeadline: g('regDeadline').value, regFee: g('regFee').value, regMaxTeams: g('regMaxTeams').value, regContact: g('regContact').value, regRules: g('regRules').value } });
+        toast('Registration settings saved');
+      };
+      document.getElementById('copy-reglink').onclick = async () => { try { await navigator.clipboard.writeText(regUrl()); toast('Link copied'); } catch { toast(regUrl()); } };
+    }
+  }
+  function regSettingsCard() {
+    const T = S.tournament;
+    const msg = `Registration is open for *${T.name}*!${T.regDeadline ? `\nCloses: ${T.regDeadline}` : ''}${T.regFee ? `\nFee: ${T.regFee}` : ''}\n\nRegister your team here:\n${regUrl()}`;
+    return `<form id="regset" class="card pad stack" style="margin-top:16px">
+      <div><b>Team registration</b><div class="hint" style="margin-top:4px">Captains sign their team up from a public form. You approve each one and the team and squad are created for you. All fields optional.</div></div>
+      <label class="toggle"><input type="checkbox" name="regOpen" ${T.regOpen ? 'checked' : ''}><span class="sw"></span><span class="tl">Registration open<small>Shows a "Register" button on the home page</small></span></label>
+      <div class="grid2"><label class="f">Closes on<input class="in" name="regDeadline" value="${esc(T.regDeadline)}" placeholder="e.g. Friday 15 Dec"></label>
+      <label class="f">Max teams<input class="in" type="number" min="0" name="regMaxTeams" value="${T.regMaxTeams || ''}" placeholder="No limit"></label></div>
+      <label class="f">Fee & how to pay<input class="in" name="regFee" value="${esc(T.regFee)}" placeholder="e.g. BHD 20 per team, pay at the church office"></label>
+      <label class="f">Organiser WhatsApp<input class="in" name="regContact" type="tel" value="${esc(T.regContact)}" placeholder="+973 3xxx xxxx"></label>
+      <label class="f">Rules teams must agree to<textarea class="in" name="regRules" rows="4" placeholder="e.g. All players must be church members. Shin pads compulsory. Referee's decision is final.">${esc(T.regRules)}</textarea></label>
+      <div class="btn-row" style="margin:0"><button class="btn green">${ic('check')}Save</button>
+        <button type="button" class="btn sec" id="copy-reglink">${ic('link')}Copy form link</button>
+        <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${ic('chat')}Share on WhatsApp</a></div></form>`;
   }
 
   // ------------------------------------------------------------------ sideline scorers (organiser side)
@@ -1428,7 +1610,9 @@
     $app.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { matchFilter = b.dataset.filter; render(); });
     const rfl = document.getElementById('ref-filter'); if (rfl) rfl.onchange = () => { refFilter = rfl.value; render(); };
     $app.querySelectorAll('[data-share]').forEach(b => b.onclick = () => share(b.dataset.share));
+    if (r.name === 'register') bindRegister();
     if (r.name !== 'admin') return;
+    bindRegs();
 
     const login = document.getElementById('login');
     if (login) {
@@ -1444,8 +1628,8 @@
       return;
     }
     const on = (sel, fn) => $app.querySelectorAll(sel).forEach(el => el.onclick = e => fn(el, e));
-    document.getElementById('logout').onclick = () => { token = ''; adminScorers = null; localStorage.removeItem('tl_admin'); render(); };
-    on('[data-atab]', el => { adminTab = el.dataset.atab; render(); if (adminTab === 'scorers') loadScorers(); });
+    document.getElementById('logout').onclick = () => { token = ''; adminScorers = null; adminRegs = null; localStorage.removeItem('tl_admin'); render(); };
+    on('[data-atab]', el => { adminTab = el.dataset.atab; render(); if (adminTab === 'scorers') loadScorers(); if (adminTab === 'teams') loadRegs(); });
     on('[data-goal]', el => { const [id, s] = el.dataset.goal.split('|'); eventForm(id, s, 'goal'); });
     on('[data-card]', el => { const [id, s] = el.dataset.card.split('|'); eventForm(id, s, 'card'); });
     on('[data-rmev]', el => { const [id, eventId] = el.dataset.rmev.split('|'); api('removeEvent', { id, eventId }); });

@@ -25,6 +25,17 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 - **Post-match stats:** possession (auto 100%), shots, on target, passes, corners, fouls, offsides, saves
 - **Settings:** name, venue, dates, half length, points, announcement, backup / restore / reset
 
+## Team registration
+Captains register their own team at `/#/register` (a "Register" card shows on the home page while it's open).
+
+| Who | What |
+|---|---|
+| Organiser | Settings › **Team registration**: open/close, closing date, fee & how to pay, max teams, organiser WhatsApp, rules. Copy or WhatsApp the form link |
+| Captain | Team name, church/parish, colour, captain name + WhatsApp, email (optional), players (min = format size, max = squad limit), notes, agree to rules → gets a reference code + "Message the organiser" |
+| Organiser | Teams tab › **Registrations** (badge shows new ones live): call/WhatsApp captain, view players, **Fee paid** toggle, **Approve** into a group (team + squad created automatically) or Reject |
+
+Phone numbers and emails are never sent to the public site. Duplicate team names are refused; 8 submissions per device per 15 minutes.
+
 ## Sideline scoring (Score pad)
 One person per ground enters every action live from their phone.
 

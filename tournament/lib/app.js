@@ -80,6 +80,23 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
     try { res.json((await store.read()).scorers); } catch (e) { fail(res, e); }
   });
 
+  // ---- Public team registration (spam-limited per device)
+  app.post('/api/register', async (req, res) => {
+    const key = 'reg:' + (req.ip || 'unknown');
+    try {
+      if (await store.isLocked(key)) return res.status(429).json({ error: 'Too many registrations from this device. Try again later.' });
+      // not silent: the version bump pings open organiser screens so the new sign-up shows up live
+      const { result } = await change(s => core.applyAction(s, 'submitRegistration', { reg: req.body }, 'public'));
+      await store.failedPin(key); // counts submissions: 8 per 15 minutes per device
+      res.json({ ok: true, ...result });
+    } catch (e) { fail(res, e); }
+  });
+  app.get('/api/admin/registrations', async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+    res.set('Cache-Control', 'no-store');
+    try { res.json((await store.read()).registrations); } catch (e) { fail(res, e); }
+  });
+
   // ---- Sideline scorers: 4-digit PIN, limited to the matches assigned to them
   app.post('/api/scorer/login', async (req, res) => {
     const ip = req.ip || 'unknown';
