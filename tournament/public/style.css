@@ -601,3 +601,9 @@ body.scorer-mode { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 }
 @media (min-width: 820px) { body.scorer-mode .pcols { gap: 18px; } }
 body.scorer-mode .toast, body.modal-open .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); z-index: 70; }
+.kick-all-row { display: flex; justify-content: flex-end; margin: -4px 0 10px; }
+.scorer-card .grow { flex: 1; min-width: 0; }
+.scorer-card.blocked { opacity: .75; }
+.badge-blocked { background: var(--ink); color: #fff; font-weight: 800; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; }
+.pin.off { text-decoration: line-through; color: var(--muted); }
+@media (max-width: 819px) { .sc-actions { display: grid; grid-template-columns: repeat(3, 1fr); } .sc-actions .btn { padding: 8px 4px; font-size: 12.5px; gap: 5px; } }

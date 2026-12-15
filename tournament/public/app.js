@@ -963,6 +963,8 @@
     } catch {}
   }
   const scorerName = id => (adminScorers || []).find(x => x.id === id)?.name || (id ? 'Assigned' : '');
+  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const seenLabel = sc => sc.lastSeen ? `Active ${ago(sc.lastSeen)}` : 'Not logged in yet';
   const scoreUrl = () => `${location.origin}${location.pathname}#/score`;
   const scorerMsg = sc => `Hi ${sc.name}, you're a sideline scorer for *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Enter your PIN: *${sc.pin}*\n3. Pick your match and score it live.\n\nTap a player = all actions\nDouble-tap = shot (keeper: save)\nHold = goal`;
 
@@ -972,16 +974,21 @@
     const assigned = id => S.matches.filter(m => m.scorerId === id);
     return `<div class="card pad stack"><b>Sideline scorers</b>
         <div class="hint">Add a person for each ground. They get a 4-digit PIN, open <b>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</b> on their phone and can only score the matches you give them. You can still edit everything they enter.</div>
-        <form id="addscorer" style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" name="name" placeholder="Scorer name, e.g. Rahul (Pitch 1)" required style="flex:1 1 200px"><button class="btn green">${ic('plus')}Add scorer</button></form></div>
+        <form id="addscorer" style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" name="name" placeholder="Scorer name (required), e.g. Rahul – Pitch 1" required minlength="2" maxlength="60" autocomplete="off" style="flex:1 1 200px"><button class="btn green">${ic('plus')}Add scorer</button></form></div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Scorers (${list.length})</h2></div>
-      ${list.map(sc => `<div class="card scorer-card">
-        <div class="sc-top"><div><b>${esc(sc.name)}</b><div class="sm">${assigned(sc.id).length} match${assigned(sc.id).length === 1 ? '' : 'es'} assigned</div></div>
-          <div class="pin" title="PIN">${esc(sc.pin)}</div></div>
+      ${list.length ? `<div class="kick-all-row"><button class="btn ghost sm" id="kick-all">${ic('logout')}Log out all scorers</button></div>` : ''}
+      ${list.map(sc => `<div class="card scorer-card ${sc.blocked ? 'blocked' : ''}">
+        <div class="sc-top"><div class="grow"><b>${esc(sc.name)}</b>
+            <div class="sm">${sc.blocked ? '<span class="badge-blocked">Blocked</span> · ' : seenLabel(sc)} · ${assigned(sc.id).length} match${assigned(sc.id).length === 1 ? '' : 'es'}</div></div>
+          <div class="pin ${sc.blocked ? 'off' : ''}" title="PIN">${esc(sc.pin)}</div></div>
         <div class="sc-actions">
           <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(scorerMsg(sc))}">${ic('chat')}Send</a>
           <button class="btn sec sm" data-copysc="${sc.id}">${ic('copy')}Copy</button>
+          <button class="btn sec sm" data-rename="${sc.id}">${ic('edit')}Rename</button>
+          <button class="btn dark sm" data-kick="${sc.id}" ${sc.blocked ? 'disabled' : ''}>${ic('logout')}Kick out</button>
+          <button class="btn ghost sm" data-block="${sc.id}">${ic('lock')}${sc.blocked ? 'Unblock' : 'Block'}</button>
           <button class="btn ghost sm" data-newpin="${sc.id}">${ic('reset')}New PIN</button>
-          <button class="btn ghost sm" data-delsc="${sc.id}" aria-label="Remove scorer">${ic('x')}</button>
+          <button class="btn ghost sm" data-delsc="${sc.id}">${ic('x')}Remove</button>
         </div>
         <div class="sc-assign"><select class="in" data-pitchfor="${sc.id}"><option value="">Give all matches on…</option>${pitches.map(p => `<option value="${esc(p)}">${esc(p || 'No pitch set')}</option>`).join('')}</select></div>
         ${assigned(sc.id).length ? `<div class="sc-matches">${assigned(sc.id).sort(byKick).map(m => `<span>${fmtTime(m.kickoff)} · ${nameFor(m, 'home')} v ${nameFor(m, 'away')}</span>`).join('')}</div>` : ''}
@@ -990,13 +997,38 @@
 
   function bindScorersTab() {
     const f = document.getElementById('addscorer');
-    if (f) f.onsubmit = async e => { e.preventDefault(); await api('addScorer', { name: f.elements.namedItem('name').value }); await loadScorers(); toast('Scorer added'); };
+    if (f) f.onsubmit = async e => {
+      e.preventDefault();
+      const name = f.elements.namedItem('name').value.trim();
+      if (name.length < 2) { toast('Scorer name is required'); f.elements.namedItem('name').focus(); return; }
+      await api('addScorer', { name }); await loadScorers(); toast('Scorer added');
+    };
+    const ka = document.getElementById('kick-all');
+    if (ka) ka.onclick = async () => { if (!confirm('Log out ALL scorers now? They can log in again with their PIN.')) return; await api('kickAllScorers'); await loadScorers(); toast('All scorers logged out'); };
+    $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
+      const sc = adminScorers.find(x => x.id === b.dataset.kick);
+      if (!confirm(`Kick out ${sc.name}? Their next tap logs them out. Their PIN still works unless you block it.`)) return;
+      await api('kickScorer', { id: sc.id }); await loadScorers(); toast(`${sc.name} kicked out`);
+    });
+    $app.querySelectorAll('[data-block]').forEach(b => b.onclick = async () => {
+      const sc = adminScorers.find(x => x.id === b.dataset.block);
+      const block = !sc.blocked;
+      if (block && !confirm(`Block ${sc.name}? They're logged out now and their PIN won't work until you unblock.`)) return;
+      await api('blockScorer', { id: sc.id, blocked: block }); await loadScorers(); toast(block ? `${sc.name} blocked` : `${sc.name} unblocked`);
+    });
+    $app.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
+      const sc = adminScorers.find(x => x.id === b.dataset.rename);
+      const name = (prompt('Scorer name (required)', sc.name) ?? '').trim();
+      if (!name) return toast('Name not changed — a name is required');
+      if (name.length < 2) return toast('Name needs at least 2 letters');
+      await api('updateScorer', { id: sc.id, name }); await loadScorers(); toast('Renamed');
+    });
     $app.querySelectorAll('[data-copysc]').forEach(b => b.onclick = async () => {
       const sc = adminScorers.find(x => x.id === b.dataset.copysc);
       try { await navigator.clipboard.writeText(scorerMsg(sc).replace(/\*/g, '')); toast('Copied'); } catch { toast('Copy failed'); }
     });
     $app.querySelectorAll('[data-newpin]').forEach(b => b.onclick = async () => {
-      if (!confirm('Make a new PIN? The old PIN stops working straight away.')) return;
+      if (!confirm('Make a new PIN? The scorer is logged out and the old PIN stops working straight away.')) return;
       await api('updateScorer', { id: b.dataset.newpin, newPin: true }); await loadScorers(); toast('New PIN made');
     });
     $app.querySelectorAll('[data-delsc]').forEach(b => b.onclick = async () => {
@@ -1056,9 +1088,26 @@
       body: JSON.stringify({ type, ...payload }),
     });
     const out = await res.json().catch(() => ({}));
-    if (res.status === 401 && useScorer) { scorer = null; localStorage.removeItem('tl_scorer'); toast('Your PIN changed. Log in again.'); render(); }
+    if (res.status === 401 && useScorer) { kickedOut(out.error); }
     if (!res.ok) { if (res.status !== 401) toast(out.error || 'Could not save'); return null; } // failures are shown, never thrown
     return out;
+  }
+  function kickedOut(msg) {
+    scorer = null; localStorage.removeItem('tl_scorer'); pinBuf = '';
+    buzz([80, 60, 80]);
+    location.hash = '#/score';
+    render();
+    toast(msg || 'You were logged out by the organiser');
+  }
+  // Re-check the session whenever the scorer opens a screen (at most every 15 s)
+  let lastCheck = 0;
+  async function checkScorer() {
+    if (!scorer || Date.now() - lastCheck < 15000) return;
+    lastCheck = Date.now();
+    try {
+      const res = await fetch('/api/scorer/me', { headers: { 'x-scorer-token': scorer.token } });
+      if (res.status === 401) kickedOut((await res.json().catch(() => ({}))).error);
+    } catch {}
   }
   const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
@@ -1204,6 +1253,7 @@
   }
 
   function bindScore(id) {
+    checkScorer();
     // PIN keypad
     document.querySelectorAll('[data-key]').forEach(b => b.onclick = async () => {
       const k = b.dataset.key;
@@ -1213,7 +1263,7 @@
         const res = await fetch('/api/scorer/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pinBuf }) });
         const out = await res.json().catch(() => ({}));
         pinBuf = '';
-        if (!res.ok) { toast(out.error || 'Wrong PIN'); buzz([60, 40, 60]); render(); document.querySelector('.pin-dots')?.classList.add('shake'); return; }
+        if (!res.ok) { toast(out.error || 'Wrong PIN'); if (res.status === 403) buzz([120]); buzz([60, 40, 60]); render(); document.querySelector('.pin-dots')?.classList.add('shake'); return; }
         scorer = { token: out.token, ...out.scorer }; localStorage.setItem('tl_scorer', JSON.stringify(scorer));
         toast('Welcome, ' + scorer.name.split(' ')[0]);
       }
@@ -1297,7 +1347,7 @@
     }
     const on = (sel, fn) => $app.querySelectorAll(sel).forEach(el => el.onclick = e => fn(el, e));
     document.getElementById('logout').onclick = () => { token = ''; adminScorers = null; localStorage.removeItem('tl_admin'); render(); };
-    on('[data-atab]', el => { adminTab = el.dataset.atab; render(); });
+    on('[data-atab]', el => { adminTab = el.dataset.atab; render(); if (adminTab === 'scorers') loadScorers(); });
     on('[data-goal]', el => { const [id, s] = el.dataset.goal.split('|'); eventForm(id, s, 'goal'); });
     on('[data-card]', el => { const [id, s] = el.dataset.card.split('|'); eventForm(id, s, 'card'); });
     on('[data-rmev]', el => { const [id, eventId] = el.dataset.rmev.split('|'); api('removeEvent', { id, eventId }); });

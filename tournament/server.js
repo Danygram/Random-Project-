@@ -167,6 +167,7 @@ async function flushDb() {
 function migrate() {
   state.tournament = { ...emptyState().tournament, ...state.tournament };
   state.scorers ||= [];
+  for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
   for (const m of state.matches) { m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
@@ -239,6 +240,16 @@ const findMatch = id => {
 };
 const clean = v => String(v ?? '').trim().slice(0, 120);
 const EVENT_TYPES = ['goal', 'og', 'yellow', 'red', 'shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
+function scorerName(name) {
+  const n = clean(name);
+  if (n.length < 2) throw new Error('Scorer name is required (at least 2 letters)');
+  return n;
+}
+function findScorer(id) {
+  const sc = state.scorers.find(x => x.id === id);
+  if (!sc) throw new Error('Scorer not found');
+  return sc;
+}
 function newPin() {
   const used = new Set((state?.scorers || []).map(x => x.pin));
   let pin;
@@ -315,15 +326,20 @@ const actions = {
     m.stats = out;
   },
   addScorer({ name }) {
-    if (!clean(name)) throw new Error('Name required');
-    state.scorers.push({ id: uid(), name: clean(name), pin: newPin() });
+    const n = scorerName(name);
+    if (state.scorers.some(x => x.name.toLowerCase() === n.toLowerCase())) throw new Error('A scorer with this name already exists');
+    state.scorers.push({ id: uid(), name: n, pin: newPin(), ver: 0, blocked: false });
   },
   updateScorer({ id, name, newPin: regen }) {
-    const sc = state.scorers.find(x => x.id === id);
-    if (!sc) throw new Error('Scorer not found');
-    if (clean(name)) sc.name = clean(name);
-    if (regen) sc.pin = newPin(); // old PIN stops working immediately
+    const sc = findScorer(id);
+    if (name !== undefined) sc.name = scorerName(name);
+    if (regen) { sc.pin = newPin(); sc.ver++; } // old PIN and open sessions stop working immediately
   },
+  // Kick out: ends the scorer's session now; their next tap logs them out. PIN unchanged.
+  kickScorer({ id }) { findScorer(id).ver++; },
+  kickAllScorers() { for (const sc of state.scorers) sc.ver++; },
+  // Block: kicks out and refuses the PIN until unblocked.
+  blockScorer({ id, blocked }) { const sc = findScorer(id); sc.blocked = !!blocked; if (sc.blocked) sc.ver++; },
   deleteScorer({ id }) {
     state.scorers = state.scorers.filter(x => x.id !== id);
     for (const m of state.matches) if (m.scorerId === id) m.scorerId = null;
@@ -452,10 +468,11 @@ const broadcast = () => io.emit('state', publicState());
 app.get('/api/state', (_req, res) => res.json(publicState()));
 
 // ---- Sideline scorers: 4-digit PIN, limited to the matches assigned to them
-const scorerToken = sc => crypto.createHmac('sha256', ADMIN_TOKEN).update(`scorer:${sc.id}:${sc.pin}`).digest('hex');
+const scorerToken = sc => crypto.createHmac('sha256', ADMIN_TOKEN).update(`scorer:${sc.id}:${sc.pin}:${sc.ver || 0}`).digest('hex');
 function scorerFrom(req) {
   const t = String(req.get('x-scorer-token') || '');
   return t && state.scorers.find(sc => {
+    if (sc.blocked) return false;
     const want = scorerToken(sc);
     return want.length === t.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(t));
   });
@@ -472,17 +489,21 @@ app.post('/api/scorer/login', (req, res) => {
     return res.status(401).json({ error: 'Wrong PIN' });
   }
   pinTries.delete(ip);
+  if (sc.blocked) return res.status(403).json({ error: 'Your access was turned off by the organiser' });
+  sc.lastSeen = Date.now();
   res.json({ token: scorerToken(sc), scorer: { id: sc.id, name: sc.name } });
 });
 app.get('/api/scorer/me', (req, res) => {
   const sc = scorerFrom(req);
-  if (!sc) return res.status(401).json({ error: 'PIN changed or access removed' });
+  if (!sc) return res.status(401).json({ error: 'You were logged out by the organiser' });
+  sc.lastSeen = Date.now();
   res.json({ id: sc.id, name: sc.name });
 });
 const SCORER_ACTIONS = ['setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
 app.post('/api/scorer/action', (req, res) => {
   const sc = scorerFrom(req);
-  if (!sc) return res.status(401).json({ error: 'PIN changed or access removed' });
+  if (!sc) return res.status(401).json({ error: 'You were logged out by the organiser' });
+  sc.lastSeen = Date.now();
   const { type, ...payload } = req.body || {};
   if (!SCORER_ACTIONS.includes(type)) return res.status(403).json({ error: 'Not allowed' });
   const m = state.matches.find(x => x.id === payload.id);
