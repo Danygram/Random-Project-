@@ -192,7 +192,7 @@
       const t = team(m[side]);
       const used = new Set(L.starters);
       const list = (L.subs && L.subs.length ? L.subs : (t?.players || []).filter(p => !used.has(p.id)).map(p => p.id)).map(id => player(m[side], id)).filter(Boolean);
-      return `<div><div class="lu-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span>${esc(t?.name || '')} <small>${esc(L.formation)}</small></div>
+      return `<div><div class="lu-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span class="lu-name">${esc(t?.name || '')}</span><small>${esc(L.formation)}</small></div>
         ${list.length ? `<div class="sm-label">Substitutes</div>${list.map(p => `<div class="sub-row"><b>${esc(p.number)}</b> ${esc(p.name)} <small>${esc(p.pos)}</small></div>`).join('')}` : ''}</div>`;
     };
     return `<div class="section"><div class="section-head"><h2>Lineups</h2></div><div class="card pad">
@@ -358,7 +358,7 @@
     });
     const refs = [...new Set(S.matches.map(m => m.referee).filter(Boolean))].sort();
     return `<div class="filters">${filters.map(([k, l]) => `<button data-filter="${k}" class="${matchFilter === k ? 'active' : ''}">${l}</button>`).join('')}</div>
-      ${refs.length ? `<div style="margin:-4px 2px 10px"><select class="in" id="ref-filter" style="width:auto;padding:6px 10px;font-size:13px"><option value="">All referees</option>${refs.map(r => `<option ${refFilter === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>` : ''}
+      ${refs.length ? `<div style="margin:-4px 2px 10px"><select class="in" id="ref-filter"><option value="">All referees</option>${refs.map(r => `<option ${refFilter === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>` : ''}
       ${byDay.map(d => `${byDay.length > 1 ? `<div class="day-label">${esc(d.label)}</div>` : ''}<div class="card">${d.items.map(matchRow).join('')}</div>`).join('') || '<div class="card"><div class="empty">No matches here yet</div></div>'}`;
   }
 
@@ -423,14 +423,14 @@
   const ordinal = n => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
   function evIcon(e) {
-    return { goal: ic('ball'), og: ic('ball') + '<small> (OG)</small>', yellow: '<span class="card-y"></span>', red: '<span class="card-r"></span>' }[e.type];
+    return { goal: ic('ball'), og: ic('ball') + '<small>OG</small>', yellow: '<span class="card-y"></span>', red: '<span class="card-r"></span>' }[e.type];
   }
   function viewMatch(id) {
     const m = S.matches.find(x => x.id === id);
     if (!m) return '<div class="card"><div class="empty">Match not found</div></div>';
     const started = isLive(m) || played(m);
     const evs = m.events.slice().sort((a, b) => (a.minute ?? 999) - (b.minute ?? 999));
-    const scorerList = side => evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).map(e => `${esc(e.player)}${e.type === 'og' ? ' (OG)' : ''}${e.minute != null ? ` ${e.minute}'` : ''}`).join('<br>');
+    const scorerList = side => evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).map(e => `<div>${esc(shortName(e.player))}${e.type === 'og' ? ' (OG)' : ''}${e.minute != null ? ` ${e.minute}'` : ''}</div>`).join('');
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
         <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
@@ -445,9 +445,9 @@
       </div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Match events</h2></div>
         <div class="card"><div class="timeline">${evs.filter(e => e.player || e.type !== 'goal').map(e => `<div class="ev">
-          <div class="l">${e.side === 'home' ? `${esc(e.player || '')} <span class="ic">${evIcon(e)}</span>` : ''}</div>
+          <div class="l">${e.side === 'home' ? `<span class="pn2">${esc(e.player || '')}</span><span class="evi">${evIcon(e)}</span>` : ''}</div>
           <div class="m">${e.minute != null ? e.minute + "'" : ''}</div>
-          <div>${e.side === 'away' ? `<span class="ic">${evIcon(e)}</span> ${esc(e.player || '')}` : ''}</div></div>`).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
+          <div class="r">${e.side === 'away' ? `<span class="evi">${evIcon(e)}</span><span class="pn2">${esc(e.player || '')}</span>` : ''}</div></div>`).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
       ${statsSection(m)}${lineupSection(m)}
       <div class="btn-row"><button class="btn wa" data-share="wa-match">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="match">${ic('share')}Share match</button></div>`;
   }
@@ -503,13 +503,16 @@
     const el = document.getElementById('modal');
     el.innerHTML = `<div class="box">${html}</div>`;
     el.classList.remove('hidden');
+    document.body.classList.add('modal-open');
     el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) closeModal(); };
     const f = el.querySelector('input:not([readonly]),select'); if (f) setTimeout(() => f.focus(), 30);
   }
   function closeModal() {
     document.getElementById('modal').classList.add('hidden');
+    document.body.classList.remove('modal-open');
     if (pendingRender) { pendingRender = false; scheduleRender(); }
   }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('modal').classList.contains('hidden')) closeModal(); });
   let toastT;
   function toast(msg) {
     const el = document.getElementById('toast');
@@ -540,12 +543,12 @@
       <div class="logo" style="width:44px;height:44px;border-radius:13px">${ic('lock')}</div><h2 style="margin:0;letter-spacing:-.02em">Organiser login</h2><p style="margin:0;color:var(--muted)">Enter the admin password to update scores and fixtures.</p>
       <form id="login" class="stack"><input class="in" type="password" name="pw" placeholder="Password" autocomplete="current-password" required>
       <button class="btn green" style="width:100%">Log in</button></form>
-      <a href="#/" style="color:var(--muted);font-size:13px;display:inline-flex;gap:6px;align-items:center">${ic('back', 'sm')}Back to site</a></div>`;
+      <a href="#/" class="back-link">${ic('back', 'sm')}Back to site</a></div>`;
     const tabs = [['live', 'radio', 'Live control'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['settings', 'sliders', 'Settings']];
     const body = { live: adminLive, matches: adminMatches, teams: adminTeams, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
       <div class="admin-head"><h2>Organiser</h2>
-      <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/">${ic('eye')}View site</a><button class="btn ghost sm" data-share="page">${ic('share')}Share</button><button class="btn ghost sm" id="logout">${ic('logout')}Log out</button></div></div>
+      <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/" aria-label="View site">${ic('eye')}<span class="lbl">View site</span></a><button class="btn ghost sm" data-share="page" aria-label="Share">${ic('share')}<span class="lbl">Share</span></button><button class="btn ghost sm" id="logout" aria-label="Log out">${ic('logout')}<span class="lbl">Log out</span></button></div></div>
       <form id="tname" class="card pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
         <label class="f" style="flex:1 1 220px">Tournament name<input class="in" name="name" value="${esc(S.tournament.name)}" required placeholder="e.g. Champions Cup 2026"></label>
         <button class="btn green">Save name</button></form>
@@ -564,31 +567,33 @@
   }
 
   function ctlCard(m) {
-    const h = goals(m, 'home'), a = goals(m, 'away');
-    const nextBtns = {
-      scheduled: [['1h', ic('play') + 'Kick off', 'green']],
-      '1h': [['ht', ic('pause') + 'Half time', 'sec']],
-      ht: [['2h', ic('play') + '2nd half', 'green']],
-      '2h': [['ft', ic('flag') + 'Full time', 'red']],
-      ft: [],
+    const next = {
+      scheduled: ['1h', 'play', 'Kick off', 'green'],
+      '1h': ['ht', 'pause', 'Half time', 'dark'],
+      ht: ['2h', 'play', 'Start 2nd half', 'green'],
+      '2h': ['ft', 'flag', 'Full time', 'dark'],
+      ft: null,
     }[m.status];
-    const evs = m.events.map(e => `<span>${e.type === 'yellow' ? '<span class="card-y"></span>' : e.type === 'red' ? '<span class="card-r"></span>' : ic('ball')} ${esc(e.player || (e.type === 'og' ? 'OG' : 'Goal'))}${e.minute != null ? ` ${e.minute}'` : ''} <small style="color:var(--muted)">${e.side === 'home' ? 'H' : 'A'}</small><button data-rmev="${m.id}|${e.id}" title="Remove">${ic('x')}</button></span>`).join('');
+    const evs = m.events.map(e => `<span>${e.type === 'yellow' ? '<span class="card-y"></span>' : e.type === 'red' ? '<span class="card-r"></span>' : ic('ball')}<b>${esc(e.player ? shortName(e.player) : (e.type === 'og' ? 'OG' : 'Goal'))}</b>${e.minute != null ? `${e.minute}'` : ''}<small>${esc(team(m[e.side])?.short || (e.side === 'home' ? 'H' : 'A'))}</small><button data-rmev="${m.id}|${e.id}" aria-label="Remove event">${ic('x')}</button></span>`).join('');
+    const row = side => `<div class="ctl-team">
+        <div class="nm">${sideName(m, side)}</div>
+        <div class="sc">${goals(m, side)}</div>
+        <button class="btn green goal-btn" data-goal="${m.id}|${side}">${ic('plus')}Goal</button>
+        <button class="btn sec card-btn" data-card="${m.id}|${side}" aria-label="Card">${ic('cardIcon')}</button>
+      </div>`;
+    const tool = (attr, icon, label, extra = '') => `<button class="btn sm ghost" ${attr}>${ic(icon)}<span>${label}</span>${extra}</button>`;
     return `<div class="ctl ${isLive(m) ? 'live' : ''}">
-      <div class="hdr"><span>${esc(stageLabel(m))} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''} · ${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span>${statusHtml(m) || '<span>Scheduled</span>'}</div>
-      <div class="score-grid">
-        <div class="sideblk"><div class="nm">${sideName(m, 'home')}</div><button class="btn sm green" data-goal="${m.id}|home">${ic('plus')}Goal</button><button class="btn sm sec" data-card="${m.id}|home">${ic('cardIcon')}Card</button></div>
-        <div class="num">${h} - ${a}</div>
-        <div class="sideblk"><div class="nm">${sideName(m, 'away')}</div><button class="btn sm green" data-goal="${m.id}|away">${ic('plus')}Goal</button><button class="btn sm sec" data-card="${m.id}|away">${ic('cardIcon')}Card</button></div>
-      </div>
+      <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
+      ${row('home')}${row('away')}
       ${evs ? `<div class="evs">${evs}</div>` : ''}
-      <div class="status-btns">
-        ${nextBtns.map(([s, l, c]) => `<button class="btn sm ${c}" data-status="${m.id}|${s}">${l}</button>`).join('')}
-        <button class="btn sm ghost" data-quick="${m.id}">Set score</button>
-        <button class="btn sm ghost" data-ref="${m.id}">${ic('whistle')}Referee</button>
-        <button class="btn sm ghost" data-lineup="${m.id}">${ic('shirt')}Lineups${m.lineups && (m.lineups.home || m.lineups.away) ? ic('check', 'ok') : ''}</button>
-        <button class="btn sm ${m.status === 'ft' && !m.stats ? 'sec' : 'ghost'}" data-stats="${m.id}">${ic('chart')}Stats${m.stats ? ic('check', 'ok') : ''}</button>
-        ${m.stage === 'knockout' ? `<button class="btn sm ghost" data-pens="${m.id}">Penalties</button>` : ''}
-        ${m.status !== 'scheduled' ? `<button class="btn sm ghost" data-undo="${m.id}">Reset status</button>` : ''}
+      ${next ? `<button class="btn ${next[3]} status-main" data-status="${m.id}|${next[0]}">${ic(next[1])}${next[2]}</button>` : ''}
+      <div class="tools">
+        ${tool(`data-quick="${m.id}"`, 'edit', 'Score')}
+        ${tool(`data-ref="${m.id}"`, 'whistle', 'Referee')}
+        ${tool(`data-lineup="${m.id}"`, 'shirt', 'Lineups', m.lineups && (m.lineups.home || m.lineups.away) ? ic('check', 'ok') : '')}
+        ${tool(`data-stats="${m.id}"`, 'chart', 'Stats', m.stats ? ic('check', 'ok') : '')}
+        ${m.stage === 'knockout' ? tool(`data-pens="${m.id}"`, 'ball', 'Penalties') : ''}
+        ${m.status !== 'scheduled' ? tool(`data-undo="${m.id}"`, 'reset', 'Reset') : ''}
       </div></div>`;
   }
 
@@ -657,11 +662,11 @@
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Teams (${S.teams.length})</h2></div><div class="card">
       ${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `<form class="list-row" data-team="${t.id}">
         <input class="color-in" type="color" name="color" value="${esc(t.color)}">
-        <input class="in" name="name" value="${esc(t.name)}" style="flex:2">
-        <input class="in" name="group" value="${esc(t.group)}" style="flex:0 0 64px" placeholder="Grp">
-        <button class="btn sm sec">Save</button>
-        <button type="button" class="btn sm ghost" data-squad="${t.id}">${ic('users')}Squad (${(t.players || []).length})</button>
-        <button type="button" class="btn sm ghost" data-deflu="${t.id}">${ic('shirt')}Lineup${t.formation ? ' ' + esc(t.formation) : ''}</button>
+        <input class="in" name="name" value="${esc(t.name)}" aria-label="Team name">
+        <input class="in" name="group" value="${esc(t.group)}" placeholder="Grp" aria-label="Group">
+        <button class="btn sm sec">${ic('check')}Save</button>
+        <button type="button" class="btn sm ghost" data-squad="${t.id}">${ic('users')}${(t.players || []).length}</button>
+        <button type="button" class="btn sm ghost" data-deflu="${t.id}">${ic('shirt')}${t.formation ? esc(t.formation) : 'Lineup'}</button>
         <button type="button" class="btn sm ghost" data-delteam="${t.id}" title="Delete team">${ic('x')}</button></form>`).join('') || '<div class="empty">No teams yet</div>'}</div></div>`;
   }
 
@@ -811,7 +816,7 @@
       starters.length = need;
       let k = 0;
       const slotHtml = rows.map((n, ri) => `<div class="slot-row"><span class="slot-lbl">${ri === 0 ? 'GK' : ri === 1 ? 'Defence' : ri === rows.length - 1 ? 'Attack' : 'Midfield'}</span>
-        <div class="slot-sel">${Array.from({ length: n }, () => { const i = k++; return `<select class="in" data-slot="${i}"><option value="">—</option>${players.map(p => `<option value="${p.id}" ${starters[i] === p.id ? 'selected' : ''}>${esc(p.number ? p.number + '. ' : '')}${esc(p.name)}${p.pos ? ' (' + p.pos + ')' : ''}</option>`).join('')}</select>`; }).join('')}</div></div>`).join('');
+        <div class="slot-sel">${Array.from({ length: n }, () => { const i = k++; return `<select class="in" data-slot="${i}"><option value="">—</option>${optGroups(players, starters[i])}</select>`; }).join('')}</div></div>`).join('');
       const used = new Set(starters.filter(Boolean));
       openModal(`<h3>${ctx.title}</h3>${ctx.sideSwitch || ''}
         ${!players.length ? `<div class="warn">${esc(t?.name || 'This team')} has no squad yet. Add players in Admin › Teams › Squad.</div>` : ''}
@@ -844,6 +849,16 @@
       };
     };
     draw();
+  }
+
+  // Player options grouped by position, so the closed select shows just "10. Name"
+  function optGroups(players, sel) {
+    const groups = [['GK', 'Goalkeepers'], ['DF', 'Defenders'], ['MF', 'Midfielders'], ['FW', 'Forwards'], ['', 'Other']];
+    const opt = p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.number ? p.number + '. ' : '')}${esc(p.name)}</option>`;
+    return groups.map(([k, l]) => {
+      const list = players.filter(p => k ? p.pos === k : !['GK', 'DF', 'MF', 'FW'].includes(p.pos));
+      return list.length ? `<optgroup label="${l}">${list.map(opt).join('')}</optgroup>` : '';
+    }).join('');
   }
 
   function matchLineup(mid, side = 'home') {

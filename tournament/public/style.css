@@ -381,3 +381,119 @@ input[type=radio], input[type=checkbox] { accent-color: var(--g-700); width: 16p
 .share-preview { background: var(--g-50); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
 .share-url { color: var(--g-700); font-weight: 600; word-break: break-all; }
 .share-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* ===================== Live control (phone-first) ===================== */
+.ctl .hdr { align-items: flex-start; }
+.ctl .hdr .meta { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.ctl .hdr .meta span { display: inline-flex; align-items: center; }
+.ctl .hdr .sched { white-space: nowrap; }
+.ctl-team { display: grid; grid-template-columns: minmax(0, 1fr) 44px auto 46px; gap: 8px; align-items: center; padding: 5px 0; }
+.ctl-team .nm { display: flex; align-items: center; gap: 9px; min-width: 0; font-weight: 700; font-size: 15px; }
+.ctl-team .nm .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctl-team .sc { font-size: 30px; font-weight: 800; text-align: center; line-height: 1; }
+.ctl-team .goal-btn { min-height: 46px; padding: 0 16px; }
+.ctl-team .card-btn { min-height: 46px; width: 46px; padding: 0; }
+.ctl-team .card-btn .ic { width: 18px; height: 18px; }
+.ctl .evs > span { gap: 5px; padding: 4px 4px 4px 10px; }
+.ctl .evs b { font-weight: 700; }
+.ctl .evs small { color: var(--muted); font-weight: 700; font-size: 10px; }
+.ctl .evs button { width: 28px; height: 28px; }
+.status-main { width: 100%; min-height: 48px; margin-top: 12px; font-size: 15px; }
+.ctl .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ctl .tools .btn { position: relative; }
+.ctl .tools .ok { position: absolute; top: -5px; right: -5px; background: #fff; border-radius: 50%; width: 16px; height: 16px; padding: 2px; box-shadow: 0 0 0 1px var(--line); }
+@media (min-width: 820px) {
+  .status-main { width: auto; min-width: 200px; }
+  .ctl-team { grid-template-columns: minmax(0, 1fr) 56px 130px 46px; }
+}
+
+/* ===================== Match detail ===================== */
+.md-head .t { font-size: 14px; line-height: 1.25; }
+.md-head .t > span:last-child, .md-head .t .placeholder { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.md-head .big { font-size: clamp(34px, 11vw, 48px); white-space: nowrap; }
+.md-head .sc-list div > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev .l, .ev .r { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ev .l { justify-content: flex-end; text-align: right; }
+.ev .pn2 { min-width: 0; overflow-wrap: anywhere; }
+.ev .evi { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.ev .evi small { font-size: 10px; font-weight: 800; color: var(--muted); }
+.lu-head { flex-wrap: wrap; align-items: baseline; }
+.lu-head .dot { align-self: center; }
+.lu-head .lu-name { min-width: 0; }
+.lu-head small { white-space: nowrap; }
+
+/* ===================== Global touch polish ===================== */
+html { -webkit-text-size-adjust: 100%; }
+body { -webkit-tap-highlight-color: transparent; }
+a, button, select, label, summary { touch-action: manipulation; }
+body.modal-open { overflow: hidden; }
+.modal .box { overscroll-behavior: contain; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+.modal .actions { position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom)); background: #fff; margin: 18px -20px calc(-20px - env(safe-area-inset-bottom)); padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); z-index: 2; }
+.topbar-inner { padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
+.match .when { white-space: nowrap; }
+.match { grid-template-columns: 66px minmax(0, 1fr) auto; }
+.section-head a { padding: 8px 0 8px 8px; margin: -8px 0; }
+table.std td.team a { min-height: 40px; margin: -10px 0; }
+.btn { min-height: 42px; }
+
+/* ===================== Phones ===================== */
+@media (max-width: 819px) {
+  main { padding: 14px 14px 20px; }
+  .in, select.in, textarea.in { font-size: 16px; }          /* stops iOS zoom-on-focus */
+  .btn.sm { min-height: 40px; padding: 8px 12px; }
+  .filters { margin: 0 -14px; padding: 2px 14px 12px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent); }
+  #ref-filter { min-height: 40px; }
+  /* Bracket: stack rounds vertically */
+  .bracket { flex-direction: column; overflow: visible; gap: 22px; }
+  .b-col { min-width: 0; }
+  .b-col h3 { text-align: left; margin-left: 2px; }
+  /* Admin */
+  .admin-head h2 { font-size: 20px; }
+  .admin-head .lbl { display: none; }
+  .admin-head .btn.sm { width: 42px; padding: 0; }
+  .admin-tabs { display: grid; grid-template-columns: repeat(4, 1fr); overflow: visible; }
+  .admin-tabs button { flex-direction: column; gap: 4px; padding: 8px 2px; font-size: 11.5px; }
+  .admin-tabs button .ic { width: 20px; height: 20px; }
+  .ctl { padding: 14px; }
+  .ctl .tools { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .ctl .tools .btn { padding: 8px 4px; gap: 5px; font-size: 12.5px; }
+  form[data-team] .in[name=name] { flex: 1 1 calc(100% - 52px); }
+  form[data-team] .in[name=group] { flex: 0 0 64px !important; }
+  form[data-team] > .btn { flex: 1 1 auto; }
+  form[data-team] > [data-delteam] { flex: 0 0 42px; }
+  .slot-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .slot-lbl { width: auto; }
+  .slot-sel select { flex: 1 1 140px; }
+  .subs-box { grid-template-columns: 1fr; }
+  .share-actions { grid-template-columns: 1fr; }
+  .modal h3 { padding-right: 8px; }
+  #tname { padding: 14px; }
+  #tname .btn { flex: 1 1 100%; }
+}
+@media (max-width: 380px) {
+  .hero { padding: 22px 18px 18px; }
+  .stat b { font-size: 21px; }
+  .ctl-team { grid-template-columns: minmax(0, 1fr) 34px auto 44px; gap: 6px; }
+  .ctl-team .goal-btn { padding: 0 12px; }
+  .ctl-team .sc { font-size: 26px; }
+  .live-card .big { font-size: 30px; }
+}
+@media (max-width: 819px) { .filters button { min-height: 38px; } .brand { min-height: 40px; } }
+#ref-filter { width: auto; padding: 8px 34px 8px 12px; font-size: 13px; }
+.back-link { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; min-height: 40px; }
+.rank-row .who a { min-height: 40px; }
+.seg button { min-height: 40px; }
+.ctl .evs button { width: 34px; height: 34px; margin: -3px -2px -3px 0; }
+.section-head a { padding: 10px 0 10px 10px; margin: -10px 0; }
+@media (max-width: 819px) { #ref-filter { font-size: 16px; min-height: 42px; } }
+form[data-team] .in[name=name] { flex: 2 1 160px; }
+form[data-team] .in[name=group] { flex: 0 0 64px; }
+@media (max-width: 819px) { form[data-team] .in[name=name] { flex: 1 1 calc(100% - 52px); } }
+.ctl .evs button { width: 36px; height: 36px; }
+.lu-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 7px; align-items: center; }
+.lu-head small { grid-column: 2; }
+@media (max-width: 819px) {
+  form[data-team] .in[name=name] { flex: 1 1 calc(100% - 126px); }
+  form[data-team] > .btn { flex: 1 1 0; min-width: 0; padding: 8px 6px; }
+}
+@media (min-width: 820px) { .ctl > .ctl-team, .ctl > .evs, .ctl > .tools { max-width: 640px; } }
