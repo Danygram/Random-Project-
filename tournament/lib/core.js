@@ -16,7 +16,8 @@ function emptyState() {
       subtitle: '',
       location: '',
       dates: '',
-      halfMinutes: 10,
+      halfMinutes: 10,     // group-stage half length
+      koHalfMinutes: 0,    // knockout half length (0 = same as group stage)
       playersPerSide: 7,   // 5s, 6s, 7s ... 11s
       squadMax: 0,         // 0 = no limit
       rollingSubs: true,
@@ -85,6 +86,7 @@ function newMatch(p = {}) {
     kickoff: p.kickoff || '',
     pitch: p.pitch || '',
     referee: p.referee || '',
+    halfMinutes: p.halfMinutes || null, // this match only (null = stage default)
     status: 'scheduled', // scheduled | 1h | ht | 2h | ft
     clockStart: null,
     clockOffset: 0,
@@ -103,7 +105,7 @@ function migrate() {
   state.scorers ||= [];
   for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
-  for (const m of state.matches) { m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
+  for (const m of state.matches) { if (m.halfMinutes === undefined) m.halfMinutes = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +215,7 @@ const actions = {
     const t = state.tournament;
     for (const k of ['name', 'subtitle', 'location', 'dates']) if (k in tournament) t[k] = clean(tournament[k]);
     if ('announcement' in tournament) t.announcement = String(tournament.announcement || '').slice(0, 1000);
-    for (const k of ['halfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
+    for (const k of ['halfMinutes', 'koHalfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
     if ('playersPerSide' in tournament) t.playersPerSide = Math.min(11, Math.max(3, +tournament.playersPerSide || 7));
     if ('rollingSubs' in tournament) t.rollingSubs = !!tournament.rollingSubs && tournament.rollingSubs !== 'false';
     if ('referees' in tournament) {
@@ -223,12 +225,13 @@ const actions = {
   },
   addTeam({ team }) {
     if (!clean(team.name)) throw new Error('Team name required');
-    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5', players: [], formation: '', starters: [] });
+    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5', org: clean(team.org), players: [], formation: '', starters: [] });
   },
   updateTeam({ team }) {
     const t = state.teams.find(x => x.id === team.id);
     if (!t) throw new Error('Team not found');
     if ('name' in team) t.name = clean(team.name) || t.name;
+    if ('org' in team) t.org = clean(team.org);
     if ('short' in team) t.short = clean(team.short).slice(0, 4).toUpperCase();
     if ('group' in team) t.group = clean(team.group).toUpperCase();
     if ('color' in team) t.color = clean(team.color) || t.color;
@@ -317,11 +320,13 @@ const actions = {
   addMatch({ match }) {
     const m = newMatch();
     for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
+    if ('halfMinutes' in match) m.halfMinutes = +match.halfMinutes > 0 ? Math.min(90, Math.round(+match.halfMinutes)) : null;
     state.matches.push(m);
   },
   updateMatch({ match }) {
     const m = findMatch(match.id);
     for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
+    if ('halfMinutes' in match) m.halfMinutes = +match.halfMinutes > 0 ? Math.min(90, Math.round(+match.halfMinutes)) : null;
     if ('penalties' in match) m.penalties = match.penalties;
   },
   deleteMatch({ id }) {
@@ -329,7 +334,7 @@ const actions = {
   },
   setStatus({ id, status }) {
     const m = findMatch(id);
-    const half = state.tournament.halfMinutes || 0;
+    const half = halfFor(m);
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
     m.status = status;
     if (status !== '1h' && status !== '2h') stopPossession(m);
@@ -397,8 +402,14 @@ function findLastIndex(arr, fn) {
   return -1;
 }
 
+// Half length for a match: its own setting, else knockout/group default.
+function halfFor(m) {
+  const T = state.tournament;
+  return m.halfMinutes || (m.stage === 'knockout' && T.koHalfMinutes) || T.halfMinutes || 0;
+}
+
 function currentMinute(m) {
-  if (!m.clockStart) return m.status === 'ht' ? state.tournament.halfMinutes : null;
+  if (!m.clockStart) return m.status === 'ht' ? halfFor(m) : null;
   return m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
 }
 

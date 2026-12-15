@@ -627,3 +627,16 @@ body.scorer-mode .toast, body.modal-open .toast { bottom: auto; top: calc(12px +
 .ctl-summary { display: flex; align-items: center; gap: 8px; background: var(--g-50); border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 12px; font-size: 13px; }
 .ctl-summary span { flex: 1; }
 .pad-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 12px 0 0; padding: 10px; background: #fff; border: 1px dashed var(--line); border-radius: 12px; }
+
+/* Fixtures: inline time / pitch editing */
+.fx-row { align-items: flex-start; }
+.fx-edit { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.fx-edit input[type=datetime-local] { flex: 1 1 190px; max-width: 260px; }
+.fx-edit input[data-fxpitch] { flex: 0 1 110px; }
+@media (max-width: 819px) { form[data-team] .in[name=org] { flex: 1 1 100%; order: 3; } form[data-team] > .btn { order: 4; } }
+/* equal columns even when a field (e.g. date-time) is wide */
+.grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 520px) { .grid3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.grid2 .in, .grid3 .in { width: 100%; }
+@media (max-width: 520px) { .span-all { grid-column: 1 / -1; } }

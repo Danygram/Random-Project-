@@ -20,10 +20,11 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 - **Tournament name:** edit box at the top of the admin page
 - **Format & rules (Settings):** players per side, max squad size, rolling/limited subs — formations and lineup checks follow the format
 - **Referees:** referee list in Settings, auto-rotated when fixtures are generated; change per match with the 🧑‍⚖️ Referee button; shown on match pages; viewers can filter matches by referee
-- **Teams:** add, bulk add, colours, groups, **squad** (number, name, position), **default lineup**
+- **Teams:** add, bulk add, colours, groups, church / parish, **squad** (number, name, position), **default lineup**
 - **Lineups per match:** any formation (2-2, 2-3-1, 4-4-2…), pick starters per slot, subs, save as team default
 - **Post-match stats:** possession (auto 100%), shots, on target, passes, corners, fouls, offsides, saves
-- **Settings:** name, venue, dates, half length, points, announcement, backup / restore / reset
+- **Settings:** name, venue, dates, **group-stage and knockout half lengths** (plus a per-match override in Fixtures › Edit, e.g. a longer final), points, announcement, backup / restore / reset
+- **Manual timings:** generate fixtures with no kickoff times, then type each match's time and pitch straight into the fixtures list
 
 ## Sideline scoring (Score pad)
 One person per ground enters every action live from their phone.

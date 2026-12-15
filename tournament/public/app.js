@@ -135,7 +135,7 @@
   function minute(m) {
     if (m.status === 'ht') return 'HT';
     if (!m.clockStart) return '';
-    const half = S.tournament.halfMinutes || 0;
+    const half = halfFor(m);
     let min = m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
     const cap = m.status === '1h' ? half : half * 2;
     if (half && min > cap) return `${cap}+${min - cap}'`;
@@ -206,6 +206,7 @@
   };
   const orgAllows = k => { const c = S.tournament.scorerControls; return !c || !!c[k]; };
   const controlsOn = () => ALL_CONTROLS.filter(orgAllows);
+  const halfFor = m => m.halfMinutes || (m.stage === 'knockout' && S.tournament.koHalfMinutes) || S.tournament.halfMinutes || 0;
   const other = side => (side === 'home' ? 'away' : 'home');
   function possPct(m) {
     const p = m.poss; if (!p) return null;
@@ -407,7 +408,7 @@
           ${T.location ? `<span class="chip">${ic('pin')}${esc(T.location)}</span>` : ''}
           ${T.dates ? `<span class="chip">${ic('calendar')}${esc(T.dates)}</span>` : ''}
           <span class="chip">${ic('users')}${formatLabel(T.playersPerSide || 7)}</span>
-          ${T.halfMinutes ? `<span class="chip">${ic('clock')}2 × ${T.halfMinutes} min</span>` : ''}
+          ${T.halfMinutes ? `<span class="chip">${ic('clock')}${T.koHalfMinutes && T.koHalfMinutes !== T.halfMinutes && S.matches.some(m => m.stage === 'knockout') ? `Groups 2 × ${T.halfMinutes} · Knockouts 2 × ${T.koHalfMinutes} min` : `2 × ${T.halfMinutes} min`}</span>` : ''}
         </div>
         <div class="stats-row">
           <div class="stat"><b>${S.teams.length}</b><span>Teams</span></div>
@@ -500,7 +501,7 @@
 
   function viewTeams() {
     return `<div class="section-head"><h2>Teams</h2></div><div class="card">${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `
-      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${t.group ? 'Group ' + esc(t.group) : ''}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
+      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? 'Group ' + esc(t.group) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
   }
 
   function viewTeam(id) {
@@ -512,7 +513,7 @@
     const r = st[pos];
     const sc = scorers().filter(x => x.team === id && x.goals).sort((a, b) => b.goals - a.goals);
     return `<section class="hero"><div style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:44px;height:44px;border-radius:12px;background:${esc(t.color)}"></span>
-      <div><h1>${esc(t.name)}</h1><div class="sub">${t.group ? `Group ${esc(t.group)}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : ''}</div></div></div>
+      <div><h1>${esc(t.name)}</h1><div class="sub">${[t.group ? `Group ${esc(t.group)}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div></div>
       ${r ? `<div class="stats-row"><div class="stat"><b>${r.pts}</b><span>Points</span></div><div class="stat"><b>${r.w}-${r.d}-${r.l}</b><span>W-D-L</span></div><div class="stat"><b>${r.gf}:${r.ga}</b><span>Goals</span></div></div>` : ''}
       </section>
       <div class="section"><div class="section-head"><h2>Matches</h2></div><div class="card">${ms.map(matchRow).join('') || '<div class="empty">No matches</div>'}</div></div>
@@ -536,7 +537,7 @@
     const scorerList = side => evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).map(e => `<div>${esc(shortName(e.player))}${e.type === 'og' ? ' (OG)' : ''}${e.minute != null ? ` ${e.minute}'` : ''}</div>`).join('');
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
-        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
+        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${halfFor(m) ? ` · 2 × ${halfFor(m)} min` : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
         <div class="row">
           <a class="t" href="${team(m.home) ? '#/team/' + m.home : 'javascript:void 0'}">${dotFor(m, 'home')}${nameFor(m, 'home')}</a>
           <div class="big">${started ? `${goals(m, 'home')} - ${goals(m, 'away')}` : 'vs'}</div>
@@ -722,19 +723,23 @@
             <label class="f">Groups<input class="in" name="groups" value="${esc(gs.join(','))}" placeholder="A,B"></label>
             <label class="f">Legs<select class="in" name="legs"><option value="1">Single</option><option value="2">Home & away</option></select></label>
             <label class="f">Pitches<input class="in" type="number" min="1" name="pitches" value="1"></label>
-            <label class="f">First kickoff<input class="in" type="datetime-local" name="start" value="${toLocalInput(now.toISOString())}"></label>
+            <label class="f span-all"><span>First kickoff <span class="opt">· optional</span></span><input class="in" type="datetime-local" name="start" value=""></label>
             <label class="f">Slot (min)<input class="in" type="number" min="1" name="interval" value="${(S.tournament.halfMinutes || 10) * 2 + 5}"></label>
+          </div>
+          <div class="hint">Leave <b>First kickoff</b> blank to set each match time yourself in the list below.</div><div>
           </div>
           <button class="btn green">Generate fixtures</button></form></div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>All matches (${S.matches.length})</h2><button class="btn sm green" id="add-match">+ Add match</button></div>
-        <div class="card">${S.matches.slice().sort(byKick).map(m => `<div class="list-row"><div class="grow">
+        <div class="card">${S.matches.slice().sort(byKick).map(m => `<div class="list-row fx-row"><div class="grow">
           <b>${nameFor(m, 'home')} vs ${nameFor(m, 'away')}</b>
-          <div class="sm">${esc(stageLabel(m))} · ${m.kickoff ? fmtDay(m.kickoff) + ' ' + fmtTime(m.kickoff) : 'No time'}${m.pitch ? ' · ' + esc(m.pitch) : ''} · ${played(m) ? `FT ${goals(m, 'home')}-${goals(m, 'away')}` : isLive(m) ? 'LIVE' : 'Scheduled'}</div></div>
+          <div class="sm">${esc(stageLabel(m))} · ${halfFor(m) ? `2 × ${halfFor(m)} min` : ''} · ${played(m) ? `FT ${goals(m, 'home')}-${goals(m, 'away')}` : isLive(m) ? 'LIVE' : 'Scheduled'}</div>
+          <div class="fx-edit"><input class="in" type="datetime-local" data-fxkick="${m.id}" value="${toLocalInput(m.kickoff)}" aria-label="Kickoff">
+            <input class="in" data-fxpitch="${m.id}" value="${esc(m.pitch || '')}" placeholder="Pitch" aria-label="Pitch"></div></div>
           <button class="btn sm sec" data-edit="${m.id}">Edit</button></div>`).join('') || '<div class="empty">No matches</div>'}</div></div>`;
   }
 
   function matchForm(m) {
-    const isNew = !m; m = m || { stage: 'knockout', round: '', group: '', home: '', away: '', homeLabel: '', awayLabel: '', kickoff: '', pitch: '', referee: '' };
+    const isNew = !m; m = m || { stage: 'knockout', round: '', group: '', home: '', away: '', homeLabel: '', awayLabel: '', kickoff: '', pitch: '', referee: '', halfMinutes: null };
     openModal(`<h3>${isNew ? 'Add match' : 'Edit match'}</h3><form id="mform" class="stack">
       <div class="grid2"><label class="f">Stage<select class="in" name="stage"><option value="group" ${m.stage === 'group' ? 'selected' : ''}>Group</option><option value="knockout" ${m.stage === 'knockout' ? 'selected' : ''}>Knockout</option></select></label>
       <label class="f">Group (group stage)<input class="in" name="group" value="${esc(m.group)}" placeholder="A"></label></div>
@@ -746,7 +751,8 @@
       <label class="f">Away placeholder<input class="in" name="awayLabel" value="${esc(m.awayLabel)}" placeholder="2nd Group B"></label></div>
       <div class="grid2"><label class="f">Kickoff<input class="in" type="datetime-local" name="kickoff" value="${toLocalInput(m.kickoff)}"></label>
       <label class="f">Pitch / venue<input class="in" name="pitch" value="${esc(m.pitch)}" placeholder="Pitch 1"></label></div>
-      <label class="f">Referee<input class="in" name="referee" value="${esc(m.referee || '')}" list="reflist" placeholder="Referee name"></label>
+      <div class="grid2"><label class="f">Referee<input class="in" name="referee" value="${esc(m.referee || '')}" list="reflist" placeholder="Referee name"></label>
+      <label class="f">Half length (min)<input class="in" type="number" min="1" max="90" name="halfMinutes" value="${m.halfMinutes || ''}" placeholder="Default: ${m.stage === 'knockout' && S.tournament.koHalfMinutes ? S.tournament.koHalfMinutes : S.tournament.halfMinutes || 10}"></label></div>
       <datalist id="reflist">${refList().map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <div class="actions">${isNew ? '' : '<button type="button" class="btn red" id="del-match" style="margin-right:auto">Delete</button>'}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save</button></div></form>`);
     document.getElementById('mform').onsubmit = async e => {
@@ -766,6 +772,7 @@
     return `<div class="card pad stack"><b>Add team</b><form id="addteam" style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="color-in" type="color" name="color" value="${palette[S.teams.length % palette.length]}">
         <input class="in" name="name" placeholder="Team name" required style="flex:2 1 160px">
+        <input class="in" name="org" placeholder="Church (optional)" style="flex:2 1 160px">
         <input class="in" name="group" placeholder="Group (A)" style="flex:1 1 80px" value="${esc(groups()[0] || 'A')}">
         <button class="btn green">Add</button></form>
         <div style="font-size:13px;color:var(--muted)">Tip: paste many names at once — one per line — using “Bulk add”. <button class="btn sm ghost" id="bulk">Bulk add</button></div></div>
@@ -773,6 +780,7 @@
       ${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `<form class="list-row" data-team="${t.id}">
         <input class="color-in" type="color" name="color" value="${esc(t.color)}">
         <input class="in" name="name" value="${esc(t.name)}" aria-label="Team name">
+        <input class="in" name="org" value="${esc(t.org || '')}" placeholder="Church / parish" aria-label="Church or parish">
         <input class="in" name="group" value="${esc(t.group)}" placeholder="Grp" aria-label="Group">
         <button class="btn sm sec">${ic('check')}Save</button>
         <button type="button" class="btn sm ghost" data-squad="${t.id}">${ic('users')}${(t.players || []).length}</button>
@@ -799,8 +807,10 @@
         <label class="f">Subtitle<input class="in" name="subtitle" value="${esc(T.subtitle)}" placeholder="5-a-side Football Tournament"></label>
         <div class="grid2"><label class="f">Location<input class="in" name="location" value="${esc(T.location)}"></label>
         <label class="f">Dates<input class="in" name="dates" value="${esc(T.dates)}"></label></div>
-        <div class="grid3"><label class="f">Half length (min)<input class="in" type="number" min="1" name="halfMinutes" value="${T.halfMinutes}"></label>
-        <label class="f">Points for win<input class="in" type="number" min="0" name="pointsWin" value="${T.pointsWin}"></label>
+        <div class="grid2"><label class="f">Group stage: half length (min)<input class="in" type="number" min="1" name="halfMinutes" value="${T.halfMinutes}"></label>
+        <label class="f">Knockouts: half length (min)<input class="in" type="number" min="0" name="koHalfMinutes" value="${T.koHalfMinutes || ''}" placeholder="Same as groups"></label></div>
+        <div class="hint" style="margin-top:-4px">Need a different length for one match (e.g. the final)? Set it in Fixtures → Edit.</div>
+        <div class="grid2"><label class="f">Points for win<input class="in" type="number" min="0" name="pointsWin" value="${T.pointsWin}"></label>
         <label class="f">Points for draw<input class="in" type="number" min="0" name="pointsDraw" value="${T.pointsDraw}"></label></div>
         <label class="f">Announcement (shown on home page)<textarea class="in" name="announcement" rows="3">${esc(T.announcement)}</textarea></label>
         <b style="margin-top:8px">Format & rules</b>
@@ -857,7 +867,8 @@
         <details class="more"><summary><span>More details <span class="opt">— all optional, change any time in Settings</span></span>${ic('chevron')}</summary><div class="stack">
           <label class="f">Subtitle <span class="opt">optional</span><input class="in" name="subtitle" placeholder="e.g. Corporate Football League"></label>
           <div class="grid3">
-            <label class="f">Half length (min)<input class="in" type="number" min="1" name="halfMinutes" placeholder="10"></label>
+            <label class="f">Group half (min)<input class="in" type="number" min="1" name="halfMinutes" placeholder="10"></label>
+            <label class="f">Knockout half (min)<input class="in" type="number" min="0" name="koHalfMinutes" placeholder="Same"></label>
             <label class="f">Max squad size<input class="in" type="number" min="0" name="squadMax" placeholder="No limit"></label>
             <label class="f">Win / draw pts<input class="in" name="pts" placeholder="3 / 1"></label>
           </div>
@@ -875,7 +886,7 @@
       if (!confirm('Clear everything and create this tournament?')) return;
       await api('reset', { demo: false, setup: {
         name: f.name.trim() || 'My Tournament', subtitle: f.subtitle, location: f.location, dates: f.dates,
-        halfMinutes: f.halfMinutes || 10, squadMax: f.squadMax || 0, playersPerSide: n,
+        halfMinutes: f.halfMinutes || 10, koHalfMinutes: f.koHalfMinutes || 0, squadMax: f.squadMax || 0, playersPerSide: n,
         pointsWin: isNaN(w) ? 3 : w, pointsDraw: isNaN(d) ? 1 : d, referees: f.referees || '', announcement: '' } });
       closeModal(); adminTab = 'teams'; toast('Tournament created. Add your teams.'); render();
     };
@@ -1490,6 +1501,10 @@
     });
     const tn = document.getElementById('tname');
     if (tn) tn.onsubmit = async e => { e.preventDefault(); await api('saveTournament', { tournament: { name: tn.elements.namedItem('name').value } }); toast('Name saved'); };
+    $app.querySelectorAll('[data-fxkick]').forEach(inp => inp.onchange = async () => {
+      await api('updateMatch', { match: { id: inp.dataset.fxkick, kickoff: inp.value ? new Date(inp.value).toISOString() : '' } }); toast('Time saved');
+    });
+    $app.querySelectorAll('[data-fxpitch]').forEach(inp => inp.onchange = async () => { await api('updateMatch', { match: { id: inp.dataset.fxpitch, pitch: inp.value.trim() } }); toast('Pitch saved'); });
     on('[data-edit]', el => matchForm(S.matches.find(x => x.id === el.dataset.edit)));
     const addM = document.getElementById('add-match'); if (addM) addM.onclick = () => matchForm(null);
 
