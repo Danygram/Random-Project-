@@ -53,6 +53,14 @@
     logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+    miss: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
+    shield: '<path d="M12 3 4.5 6v6c0 4.4 3.2 7.8 7.5 9 4.3-1.2 7.5-4.6 7.5-9V6L12 3Z"/>',
+    swap: '<path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/>',
+    boot: '<path d="M5 4v9.5c0 1 .5 2 1.5 2.5L12 19h8v-2.5c0-1.2-.8-2.2-2-2.4l-5-1L11 8V4H5Z"/><path d="M8 4v4"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+    pad: '<rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M10 18h4"/>',
+    hand: '<path d="M7 11V5.5a1.5 1.5 0 0 1 3 0V10M10 9.5v-6a1.5 1.5 0 0 1 3 0V10M13 10V5a1.5 1.5 0 0 1 3 0v6M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L3.6 15a1.5 1.5 0 0 1 2.4-1.8L7 14.5"/>',
     lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
   };
   const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -74,7 +82,7 @@
   function scheduleRender() {
     const a = document.activeElement;
     if (route().name === 'admin' && a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { pendingRender = true; return; }
-    if (!document.getElementById('modal').classList.contains('hidden') && route().name === 'admin') { pendingRender = true; return; }
+    if (!document.getElementById('modal').classList.contains('hidden') && ['admin', 'score'].includes(route().name)) { pendingRender = true; return; }
     render();
   }
   $app.addEventListener('focusout', () => setTimeout(() => {
@@ -142,7 +150,46 @@
   }
 
   // ------------------------------------------------------------------ lineups & stats
-  const STATS = [['possession', 'Possession', '%'], ['shots', 'Shots'], ['shotsOnTarget', 'Shots on target'], ['passes', 'Passes'], ['corners', 'Corners'], ['fouls', 'Fouls'], ['offsides', 'Offsides'], ['saves', 'Saves']];
+  const STATS = [['possession', 'Possession', '%'], ['shots', 'Shots'], ['shotsOnTarget', 'Shots on target'], ['saves', 'Saves'], ['interceptions', 'Interceptions'], ['tackles', 'Tackles'], ['passes', 'Passes'], ['corners', 'Corners'], ['fouls', 'Fouls'], ['offsides', 'Offsides']];
+  const KEY_EVENTS = ['goal', 'og', 'yellow', 'red'];
+  const TRACKED = ['shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
+  const EV_LABEL = { goal: 'Goal', og: 'Own goal', yellow: 'Yellow card', red: 'Red card', shot_on: 'Shot on target', shot_off: 'Shot', save: 'Save', interception: 'Interception', tackle: 'Tackle', foul: 'Foul', corner: 'Corner', offside: 'Offside' };
+  const other = side => (side === 'home' ? 'away' : 'home');
+  function possPct(m) {
+    const p = m.poss; if (!p) return null;
+    let h = p.home || 0, a = p.away || 0;
+    if (p.side && p.since) { const d = Math.max(0, Date.now() - p.since); if (p.side === 'home') h += d; else a += d; }
+    if (h + a < 3000) return null;
+    const hp = Math.round(h / (h + a) * 100);
+    return { home: hp, away: 100 - hp };
+  }
+  // Stats built from sideline taps. A keeper's save counts as a shot on target for the other team;
+  // a goal counts as a shot on target. Organiser-entered numbers (m.stats) override any value.
+  function autoStats(m) {
+    const out = { home: {}, away: {} };
+    const n = (side, t) => m.events.filter(e => e.side === side && e.type === t).length;
+    if (m.events.some(e => TRACKED.includes(e.type))) {
+      for (const side of ['home', 'away']) {
+        const onT = n(side, 'goal') + n(side, 'shot_on') + n(other(side), 'save');
+        Object.assign(out[side], {
+          shotsOnTarget: onT, shots: onT + n(side, 'shot_off'), saves: n(side, 'save'), interceptions: n(side, 'interception'),
+          tackles: n(side, 'tackle'), fouls: n(side, 'foul'), corners: n(side, 'corner'), offsides: n(side, 'offside'),
+        });
+      }
+    }
+    const pp = possPct(m);
+    if (pp) { out.home.possession = pp.home; out.away.possession = pp.away; }
+    return out;
+  }
+  function mergedStats(m) {
+    const a = autoStats(m), man = m.stats || { home: {}, away: {} };
+    const out = { home: {}, away: {} };
+    for (const side of ['home', 'away']) for (const [k] of STATS) {
+      const v = man[side]?.[k] != null ? man[side][k] : a[side][k];
+      if (v != null) out[side][k] = v;
+    }
+    return out;
+  }
   const FORMATIONS_BY = {
     3: ['1-1', '2'], 4: ['2-1', '1-2', '1-1-1'], 5: ['2-2', '2-1-1', '1-2-1', '3-1', '1-3'], 6: ['2-2-1', '3-1-1', '2-1-2', '3-2', '2-3'],
     7: ['2-3-1', '3-2-1', '2-2-2', '3-1-2', '3-3'], 8: ['3-3-1', '2-3-2', '3-2-2', '3-1-3', '2-4-1'], 9: ['3-4-1', '3-3-2', '4-3-1', '3-2-3'],
@@ -204,9 +251,9 @@
   // Stats are optional. A started/finished match without them shows a clear "not available" note.
   function statsSection(m) {
     if (m.status === 'scheduled') return '';
-    const st = m.stats;
+    const st = mergedStats(m);
     const hc = team(m.home)?.color || '#1e88e5', ac = team(m.away)?.color || '#e53935';
-    const rows = !st ? [] : STATS.filter(([k]) => st.home[k] != null || st.away[k] != null).map(([k, l, u = '']) => {
+    const rows = STATS.filter(([k]) => (st.home[k] != null || st.away[k] != null) && ((+st.home[k] || 0) + (+st.away[k] || 0) > 0 || m.stats?.home?.[k] != null)).map(([k, l, u = '']) => {
       const h = +st.home[k] || 0, a = +st.away[k] || 0, tot = h + a || 1;
       return `<div class="st-row"><div class="st-top"><b>${h}${u}</b><span>${l}</span><b>${a}${u}</b></div>
         <div class="st-bar"><i style="width:${h / tot * 100}%;background:${esc(hc)}"></i><i style="width:${a / tot * 100}%;background:${esc(ac)}"></i></div></div>`;
@@ -253,9 +300,9 @@
     S.matches.forEach(m => m.events.forEach(e => {
       if (!e.player) return;
       const tid = e.type === 'og' ? (e.side === 'home' ? m.away : m.home) : m[e.side];
-      const k = e.player.toLowerCase() + '|' + tid;
-      if (!map.has(k)) map.set(k, { player: e.player, team: tid, goals: 0, yellow: 0, red: 0 });
-      const r = map.get(k);
+      const get = (name, t) => { const kk = name.toLowerCase() + '|' + t; if (!map.has(kk)) map.set(kk, { player: name, team: t, goals: 0, assists: 0, yellow: 0, red: 0 }); return map.get(kk); };
+      const r = get(e.player, tid);
+      if (e.type === 'goal' && e.assist) get(e.assist, m[e.side]).assists++;
       if (e.type === 'goal') r.goals++;
       if (e.type === 'yellow') r.yellow++;
       if (e.type === 'red') r.red++;
@@ -285,6 +332,8 @@
     if (!S) return;
     renderNav();
     const r = route();
+    document.body.classList.toggle('scorer-mode', r.name === 'score');
+    if (r.name === 'score') { $app.innerHTML = viewScore(r.id); bindScore(r.id); return; }
     const views = { home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
     $app.innerHTML = (views[r.name] || viewHome)(r.id) + (r.name === 'admin' ? '' : `<footer class="foot">Scores update live &nbsp;·&nbsp; <a href="#/teams">All teams</a> &nbsp;·&nbsp; <a href="#/admin">Organiser login</a></footer>`);
     bindView(r);
@@ -389,8 +438,10 @@
     const row = (r, i, val) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 && val === r.goals ? ic('crown') : i + 1}</div>
       <div class="who"><b>${esc(r.player)}</b><span><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(team(r.team)?.name || '')}</span></div>
       <div class="v">${val}</div></div>`;
+    const ast = all.filter(r => r.assists).sort((a, b) => b.assists - a.assists || a.player.localeCompare(b.player));
     const teamGoals = S.teams.map(t => ({ t, g: S.matches.reduce((n, m) => n + (m.home === t.id ? goals(m, 'home') : 0) + (m.away === t.id ? goals(m, 'away') : 0), 0) })).sort((a, b) => b.g - a.g).slice(0, 5);
     return `<div class="section"><div class="section-head"><h2>${ic('ball')}Top scorers</h2></div><div class="card">${top.map((r, i) => row(r, i, r.goals)).join('') || '<div class="empty">No goals recorded yet</div>'}</div></div>
+      ${ast.length ? `<div class="section"><div class="section-head"><h2>${ic('arrow')}Top assists</h2></div><div class="card">${ast.map((r, i) => row(r, i, r.assists)).join('')}</div></div>` : ''}
       <div class="section"><div class="section-head"><h2>${ic('flame')}Highest scoring teams</h2></div><div class="card">${teamGoals.map((x, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><a href="#/team/${x.t.id}" style="display:flex;gap:8px;align-items:center;font-weight:700"><span class="dot" style="background:${esc(x.t.color)}"></span>${esc(x.t.name)}</a></div><div class="v">${x.g}</div></div>`).join('') || '<div class="empty">No teams</div>'}</div></div>
       ${cards.length ? `<div class="section"><div class="section-head"><h2>${ic('cardIcon')}Discipline</h2></div><div class="card">${cards.map((r, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><b>${esc(r.player)}</b><span>${esc(team(r.team)?.name || '')}</span></div><div class="v" style="font-size:14px">${r.yellow ? `<span class="card-y"></span> ${r.yellow}` : ''} ${r.red ? `<span class="card-r"></span> ${r.red}` : ''}</div></div>`).join('')}</div></div>` : ''}`;
   }
@@ -444,10 +495,12 @@
         ${started ? `<div class="sc-list"><div>${scorerList('home')}</div><div>${scorerList('away')}</div></div>` : ''}
       </div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Match events</h2></div>
-        <div class="card"><div class="timeline">${evs.filter(e => e.player || e.type !== 'goal').map(e => `<div class="ev">
-          <div class="l">${e.side === 'home' ? `<span class="pn2">${esc(e.player || '')}</span><span class="evi">${evIcon(e)}</span>` : ''}</div>
+        <div class="card"><div class="timeline">${evs.filter(e => KEY_EVENTS.includes(e.type) && (e.player || e.type !== 'goal')).map(e => {
+          const who = `<span class="pn2">${esc(e.player || '')}${e.assist ? `<small class="ast">Assist: ${esc(e.assist)}</small>` : ''}</span>`;
+          return `<div class="ev">
+          <div class="l">${e.side === 'home' ? `${who}<span class="evi">${evIcon(e)}</span>` : ''}</div>
           <div class="m">${e.minute != null ? e.minute + "'" : ''}</div>
-          <div class="r">${e.side === 'away' ? `<span class="evi">${evIcon(e)}</span><span class="pn2">${esc(e.player || '')}</span>` : ''}</div></div>`).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
+          <div class="r">${e.side === 'away' ? `<span class="evi">${evIcon(e)}</span>${who}` : ''}</div></div>`; }).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
       ${statsSection(m)}${lineupSection(m)}
       <div class="btn-row"><button class="btn wa" data-share="wa-match">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="match">${ic('share')}Share match</button></div>`;
   }
@@ -516,8 +569,8 @@
   let toastT;
   function toast(msg) {
     const el = document.getElementById('toast');
-    el.textContent = msg; el.classList.remove('hidden');
-    clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 2200);
+    el.textContent = msg; el.classList.remove('hidden', 'has-undo');
+    clearTimeout(toastT); clearTimeout(typeof undoT === 'undefined' ? 0 : undoT); toastT = setTimeout(() => el.classList.add('hidden'), 2200);
   }
 
   // ------------------------------------------------------------------ live clock
@@ -544,8 +597,9 @@
       <form id="login" class="stack"><input class="in" type="password" name="pw" placeholder="Password" autocomplete="current-password" required>
       <button class="btn green" style="width:100%">Log in</button></form>
       <a href="#/" class="back-link">${ic('back', 'sm')}Back to site</a></div>`;
-    const tabs = [['live', 'radio', 'Live control'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['settings', 'sliders', 'Settings']];
-    const body = { live: adminLive, matches: adminMatches, teams: adminTeams, settings: adminSettings }[adminTab]();
+    const tabs = [['live', 'radio', 'Live'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['scorers', 'pad', 'Scorers'], ['settings', 'sliders', 'Settings']];
+    if (adminScorers === null) loadScorers();
+    const body = { live: adminLive, matches: adminMatches, teams: adminTeams, scorers: adminScorersTab, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
       <div class="admin-head"><h2>Organiser</h2>
       <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/" aria-label="View site">${ic('eye')}<span class="lbl">View site</span></a><button class="btn ghost sm" data-share="page" aria-label="Share">${ic('share')}<span class="lbl">Share</span></button><button class="btn ghost sm" id="logout" aria-label="Log out">${ic('logout')}<span class="lbl">Log out</span></button></div></div>
@@ -574,7 +628,7 @@
       '2h': ['ft', 'flag', 'Full time', 'dark'],
       ft: null,
     }[m.status];
-    const evs = m.events.map(e => `<span>${e.type === 'yellow' ? '<span class="card-y"></span>' : e.type === 'red' ? '<span class="card-r"></span>' : ic('ball')}<b>${esc(e.player ? shortName(e.player) : (e.type === 'og' ? 'OG' : 'Goal'))}</b>${e.minute != null ? `${e.minute}'` : ''}<small>${esc(team(m[e.side])?.short || (e.side === 'home' ? 'H' : 'A'))}</small><button data-rmev="${m.id}|${e.id}" aria-label="Remove event">${ic('x')}</button></span>`).join('');
+    const evs = m.events.filter(e => KEY_EVENTS.includes(e.type)).map(e => `<span>${e.type === 'yellow' ? '<span class="card-y"></span>' : e.type === 'red' ? '<span class="card-r"></span>' : ic('ball')}<b>${esc(e.player ? shortName(e.player) : (e.type === 'og' ? 'OG' : 'Goal'))}</b>${e.minute != null ? `${e.minute}'` : ''}<small>${esc(team(m[e.side])?.short || (e.side === 'home' ? 'H' : 'A'))}</small><button data-rmev="${m.id}|${e.id}" aria-label="Remove event">${ic('x')}</button></span>`).join('');
     const row = side => `<div class="ctl-team">
         <div class="nm">${sideName(m, side)}</div>
         <div class="sc">${goals(m, side)}</div>
@@ -583,12 +637,15 @@
       </div>`;
     const tool = (attr, icon, label, extra = '') => `<button class="btn sm ghost" ${attr}>${ic(icon)}<span>${label}</span>${extra}</button>`;
     return `<div class="ctl ${isLive(m) ? 'live' : ''}">
-      <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
+      <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span><span>${ic('pad')}${scorerName(m.scorerId) ? esc(scorerName(m.scorerId)) : 'No scorer'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
       ${row('home')}${row('away')}
       ${evs ? `<div class="evs">${evs}</div>` : ''}
       ${next ? `<button class="btn ${next[3]} status-main" data-status="${m.id}|${next[0]}">${ic(next[1])}${next[2]}</button>` : ''}
       <div class="tools">
+        <a class="btn sm sec pad-link" href="#/score/${m.id}">${ic('pad')}<span>Score pad</span></a>
         ${tool(`data-quick="${m.id}"`, 'edit', 'Score')}
+        ${tool(`data-assign="${m.id}"`, 'user', 'Scorer')}
+        ${tool(`data-events="${m.id}"`, 'list', 'Events', m.events.length ? `<i class="cnt">${m.events.length}</i>` : '')}
         ${tool(`data-ref="${m.id}"`, 'whistle', 'Referee')}
         ${tool(`data-lineup="${m.id}"`, 'shirt', 'Lineups', m.lineups && (m.lineups.home || m.lineups.away) ? ic('check', 'ok') : '')}
         ${tool(`data-stats="${m.id}"`, 'chart', 'Stats', m.stats ? ic('check', 'ok') : '')}
@@ -877,9 +934,11 @@
   function statsForm(mid) {
     const m = S.matches.find(x => x.id === mid);
     const st = m.stats || { home: {}, away: {} };
-    openModal(`<h3>Match stats</h3><div style="font-size:13px;color:var(--muted);margin:-8px 0 12px">Fill what you tracked; leave the rest blank. Cards and goals come from match events automatically.</div>
+    const au = autoStats(m);
+    const ph = (side, k) => au[side][k] != null ? `placeholder="${au[side][k]} auto"` : '';
+    openModal(`<h3>Match stats</h3><div class="hint" style="margin:-8px 0 12px">Grey numbers come from live scoring automatically. Type a number to override it, or clear it to go back to automatic. Leave blank anything you didn't track.</div>
       <form id="stf"><table class="st-edit"><thead><tr><th>${nameFor(m, 'home')}</th><th></th><th>${nameFor(m, 'away')}</th></tr></thead><tbody>
-      ${STATS.map(([k, l, u]) => `<tr><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="h_${k}" value="${st.home[k] ?? ''}"></td><td>${l}${u ? ' (' + u + ')' : ''}</td><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="a_${k}" value="${st.away[k] ?? ''}"></td></tr>`).join('')}
+      ${STATS.map(([k, l, u]) => `<tr><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="h_${k}" value="${st.home[k] ?? ''}" ${ph('home', k)}></td><td>${l}${u ? ' (' + u + ')' : ''}</td><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="a_${k}" value="${st.away[k] ?? ''}" ${ph('away', k)}></td></tr>`).join('')}
       </tbody></table>
       <div class="actions">${m.stats ? '<button type="button" class="btn ghost" id="st-clear" style="margin-right:auto">Clear</button>' : ''}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save stats</button></div></form>`);
     const f = document.getElementById('stf');
@@ -893,6 +952,328 @@
     };
     const c = document.getElementById('st-clear'); if (c) c.onclick = async () => { await api('saveStats', { id: mid, stats: null }); closeModal(); };
   }
+
+  // ------------------------------------------------------------------ sideline scorers (organiser side)
+  let adminScorers = null; // [{ id, name, pin }] — only fetched with the admin token
+  async function loadScorers() {
+    adminScorers = adminScorers || [];
+    try {
+      const res = await fetch('/api/admin/scorers', { headers: { 'x-admin-token': token } });
+      if (res.ok) { adminScorers = await res.json(); scheduleRender(); }
+    } catch {}
+  }
+  const scorerName = id => (adminScorers || []).find(x => x.id === id)?.name || (id ? 'Assigned' : '');
+  const scoreUrl = () => `${location.origin}${location.pathname}#/score`;
+  const scorerMsg = sc => `Hi ${sc.name}, you're a sideline scorer for *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Enter your PIN: *${sc.pin}*\n3. Pick your match and score it live.\n\nTap a player = all actions\nDouble-tap = shot (keeper: save)\nHold = goal`;
+
+  function adminScorersTab() {
+    const list = adminScorers || [];
+    const pitches = [...new Set(S.matches.map(m => m.pitch || ''))].sort();
+    const assigned = id => S.matches.filter(m => m.scorerId === id);
+    return `<div class="card pad stack"><b>Sideline scorers</b>
+        <div class="hint">Add a person for each ground. They get a 4-digit PIN, open <b>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</b> on their phone and can only score the matches you give them. You can still edit everything they enter.</div>
+        <form id="addscorer" style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" name="name" placeholder="Scorer name, e.g. Rahul (Pitch 1)" required style="flex:1 1 200px"><button class="btn green">${ic('plus')}Add scorer</button></form></div>
+      <div class="section" style="margin-top:16px"><div class="section-head"><h2>Scorers (${list.length})</h2></div>
+      ${list.map(sc => `<div class="card scorer-card">
+        <div class="sc-top"><div><b>${esc(sc.name)}</b><div class="sm">${assigned(sc.id).length} match${assigned(sc.id).length === 1 ? '' : 'es'} assigned</div></div>
+          <div class="pin" title="PIN">${esc(sc.pin)}</div></div>
+        <div class="sc-actions">
+          <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(scorerMsg(sc))}">${ic('chat')}Send</a>
+          <button class="btn sec sm" data-copysc="${sc.id}">${ic('copy')}Copy</button>
+          <button class="btn ghost sm" data-newpin="${sc.id}">${ic('reset')}New PIN</button>
+          <button class="btn ghost sm" data-delsc="${sc.id}" aria-label="Remove scorer">${ic('x')}</button>
+        </div>
+        <div class="sc-assign"><select class="in" data-pitchfor="${sc.id}"><option value="">Give all matches on…</option>${pitches.map(p => `<option value="${esc(p)}">${esc(p || 'No pitch set')}</option>`).join('')}</select></div>
+        ${assigned(sc.id).length ? `<div class="sc-matches">${assigned(sc.id).sort(byKick).map(m => `<span>${fmtTime(m.kickoff)} · ${nameFor(m, 'home')} v ${nameFor(m, 'away')}</span>`).join('')}</div>` : ''}
+      </div>`).join('') || '<div class="card"><div class="empty">No scorers yet. Scoring is optional — you can also score from Live control.</div></div>'}</div>`;
+  }
+
+  function bindScorersTab() {
+    const f = document.getElementById('addscorer');
+    if (f) f.onsubmit = async e => { e.preventDefault(); await api('addScorer', { name: f.elements.namedItem('name').value }); await loadScorers(); toast('Scorer added'); };
+    $app.querySelectorAll('[data-copysc]').forEach(b => b.onclick = async () => {
+      const sc = adminScorers.find(x => x.id === b.dataset.copysc);
+      try { await navigator.clipboard.writeText(scorerMsg(sc).replace(/\*/g, '')); toast('Copied'); } catch { toast('Copy failed'); }
+    });
+    $app.querySelectorAll('[data-newpin]').forEach(b => b.onclick = async () => {
+      if (!confirm('Make a new PIN? The old PIN stops working straight away.')) return;
+      await api('updateScorer', { id: b.dataset.newpin, newPin: true }); await loadScorers(); toast('New PIN made');
+    });
+    $app.querySelectorAll('[data-delsc]').forEach(b => b.onclick = async () => {
+      if (!confirm('Remove this scorer? Their matches become unassigned.')) return;
+      await api('deleteScorer', { id: b.dataset.delsc }); await loadScorers(); toast('Scorer removed');
+    });
+    $app.querySelectorAll('[data-pitchfor]').forEach(sel => sel.onchange = async () => {
+      if (!sel.value && sel.selectedIndex === 0) return;
+      await api('assignScorerPitch', { pitch: sel.value, scorerId: sel.dataset.pitchfor }); toast('Matches assigned');
+    });
+  }
+
+  function assignScorerModal(mid) {
+    const m = S.matches.find(x => x.id === mid);
+    const list = adminScorers || [];
+    openModal(`<h3>Sideline scorer</h3><div class="hint" style="margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
+      ${list.length ? `<form id="asf" class="ref-list">${list.map(sc => `<label><input type="radio" name="sc" value="${sc.id}" ${m.scorerId === sc.id ? 'checked' : ''}> ${esc(sc.name)} <span class="opt">PIN ${esc(sc.pin)}</span></label>`).join('')}
+        <label><input type="radio" name="sc" value="" ${!m.scorerId ? 'checked' : ''}> No scorer</label></form>`
+        : `<div class="hint">No scorers yet. Add them in the Scorers tab.</div>`}
+      <div class="actions"><button class="btn ghost" data-close>Cancel</button>${list.length ? `<button class="btn green" id="as-save">Save</button>` : `<button class="btn green" id="as-go">Go to Scorers</button>`}</div>`);
+    const sv = document.getElementById('as-save');
+    if (sv) sv.onclick = async () => { const v = document.querySelector('#asf [name=sc]:checked')?.value || ''; await api('assignScorer', { id: mid, scorerId: v }); closeModal(); toast('Scorer saved'); };
+    const go = document.getElementById('as-go');
+    if (go) go.onclick = () => { closeModal(); adminTab = 'scorers'; render(); };
+  }
+
+  // Full event log: the organiser can check and delete anything a scorer entered.
+  function eventsModal(mid) {
+    const draw = () => {
+      const m = S.matches.find(x => x.id === mid);
+      const evs = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0) || (b.minute ?? 0) - (a.minute ?? 0));
+      openModal(`<h3>All match events</h3><div class="hint" style="margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · newest first. Delete anything that's wrong.</div>
+        <div class="ev-log">${evs.map(e => `<div class="ev-item">
+          <span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
+          <div class="grow"><b>${esc(EV_LABEL[e.type] || e.type)}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(e.assist)})</span>` : ''}
+            <div class="sm">${e.minute != null ? e.minute + "' · " : ''}${esc(team(m[e.side])?.name || e.side)}${e.by && e.by !== 'admin' ? ' · by ' + esc(e.by.replace('scorer:', '')) : ''}</div></div>
+          <button class="btn ghost sm" data-del-ev="${e.id}" aria-label="Delete">${ic('x')}</button></div>`).join('') || '<div class="empty">No events yet</div>'}</div>
+        <div class="actions"><button class="btn ghost" data-close>Close</button></div>`);
+      document.querySelectorAll('[data-del-ev]').forEach(b => b.onclick = async () => { await api('removeEvent', { id: mid, eventId: b.dataset.delEv }); await refreshState(); draw(); });
+    };
+    draw();
+  }
+
+  async function refreshState() { try { S = await fetch('/api/state').then(x => x.json()); } catch {} }
+
+  // ================================================================== SIDELINE SCORE PAD
+  // Scorers log in with a 4-digit PIN and see only their assigned matches.
+  // The organiser (admin token) can open the pad for any match.
+  let scorer = JSON.parse(localStorage.getItem('tl_scorer') || 'null'); // { token, id, name }
+  let pinBuf = '';
+  const canScore = m => !!m && ((scorer && m.scorerId === scorer.id) || !!token);
+  async function padApi(type, payload) {
+    const m = S.matches.find(x => x.id === payload.id);
+    const useScorer = scorer && m && m.scorerId === scorer.id;
+    const res = await fetch(useScorer ? '/api/scorer/action' : '/api/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', [useScorer ? 'x-scorer-token' : 'x-admin-token']: useScorer ? scorer.token : token },
+      body: JSON.stringify({ type, ...payload }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 401 && useScorer) { scorer = null; localStorage.removeItem('tl_scorer'); toast('Your PIN changed. Log in again.'); render(); }
+    if (!res.ok) { if (res.status !== 401) toast(out.error || 'Could not save'); return null; } // failures are shown, never thrown
+    return out;
+  }
+  const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
+
+  function padPlayers(m, side) {
+    const t = team(m[side]); if (!t) return [];
+    const L = lineupFor(m, side);
+    const all = t.players || [];
+    let list;
+    if (L && L.starters.some(Boolean)) {
+      const st = L.starters.filter(Boolean).map(id => all.find(p => p.id === id)).filter(Boolean);
+      const rest = all.filter(p => !L.starters.includes(p.id));
+      list = [...st.map((p, i) => ({ ...p, gk: i === 0 || p.pos === 'GK', bench: false })), ...rest.map(p => ({ ...p, gk: p.pos === 'GK', bench: true }))];
+    } else list = all.map(p => ({ ...p, gk: p.pos === 'GK', bench: false }));
+    return list;
+  }
+
+  function viewScore(id) {
+    if (!scorer && !token) return viewPin();
+    if (!id) return viewScoreList();
+    const m = S.matches.find(x => x.id === id);
+    if (!canScore(m)) return `<div class="card pad stack" style="max-width:420px;margin:30px auto;text-align:center"><b>This match isn't assigned to you</b><div class="hint">Ask the organiser to give you this match.</div><a class="btn sec" href="#/score">Back to my matches</a></div>`;
+    return viewPad(m);
+  }
+
+  function viewPin() {
+    return `<div class="pin-wrap">
+      <div class="logo" style="width:52px;height:52px;border-radius:15px;margin:0 auto">${ic('pad')}</div>
+      <h2>Scorer login</h2><p class="hint">Enter the 4-digit PIN from the organiser</p>
+      <div class="pin-dots">${[0, 1, 2, 3].map(i => `<i class="${pinBuf.length > i ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-key="${n}">${n}</button>`).join('')}<span></span><button data-key="0">0</button><button data-key="del" aria-label="Delete">${ic('back')}</button></div>
+      <a href="#/" class="back-link" style="justify-content:center;width:100%">${ic('back', 'sm')}Back to site</a></div>`;
+  }
+
+  function viewScoreList() {
+    const mine = S.matches.filter(m => (scorer && m.scorerId === scorer.id));
+    const order = m => (isLive(m) ? 0 : m.status === 'scheduled' ? 1 : 2);
+    mine.sort((a, b) => order(a) - order(b) || byKick(a, b));
+    return `<div class="admin-head"><h2>${scorer ? 'Hi ' + esc(scorer.name.split(' ')[0]) : 'Score pad'}</h2>
+        ${scorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Log out</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div>
+      <div class="hint" style="margin:-6px 2px 14px">${scorer ? 'Your matches. Tap one to start scoring.' : 'Open a match from Live control to score it.'}</div>
+      ${mine.map(m => `<a class="card sc-match" href="#/score/${m.id}">
+        <div class="hdr"><span>${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
+        <div class="row"><span class="side">${sideName(m, 'home')}</span><b>${isLive(m) || played(m) ? goals(m, 'home') : ''}</b></div>
+        <div class="row"><span class="side">${sideName(m, 'away')}</span><b>${isLive(m) || played(m) ? goals(m, 'away') : ''}</b></div></a>`).join('')
+        || (scorer ? '<div class="card"><div class="empty">No matches assigned to you yet.<br>Ask the organiser to assign you.</div></div>' : '')}`;
+  }
+
+  function viewPad(m) {
+    const next = { scheduled: ['1h', 'play', 'Kick off', 'green'], '1h': ['ht', 'pause', 'Half time', 'dark'], ht: ['2h', 'play', 'Start 2nd half', 'green'], '2h': ['ft', 'flag', 'Full time', 'dark'], ft: null }[m.status];
+    const pp = possPct(m);
+    const col = side => {
+      const t = team(m[side]); const ps = padPlayers(m, side);
+      const tile = p => `<button class="ptile ${p.gk ? 'gk' : ''} ${p.bench ? 'bench' : ''}" data-side="${side}" data-pid="${p.id}" data-name="${esc(p.name)}" data-gk="${p.gk ? 1 : ''}">
+          <span class="no" style="background:${esc(t?.color || '#888')}">${esc(p.number || '')}</span><span class="pn3">${esc(shortName(p.name) || p.name)}${p.gk ? '<i>GK</i>' : ''}</span></button>`;
+      const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
+      return `<div class="pcol">
+        <div class="pcol-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
+        ${starters.map(tile).join('')}
+        ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
+        <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>
+        <div class="team-acts"><button class="btn sec sm" data-tact="corner|${side}">${ic('flag')}Corner</button><button class="btn sec sm" data-tact="offside|${side}">${ic('flag')}Offside</button></div>
+      </div>`;
+    };
+    const recent = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6);
+    const live = m.status === '1h' || m.status === '2h';
+    return `<div class="pad">
+      <div class="pad-top">
+        <a href="#/score" class="pad-back" aria-label="Back">${ic('back')}</a>
+        <div class="pad-meta">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
+        <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
+      </div>
+      <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
+      ${next ? `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>` : `<div class="hint" style="text-align:center;margin:8px 0">Full time. You can still fix events below.</div>`}
+      <div class="poss ${live ? '' : 'off'}">
+        <div class="poss-lbl"><span>Who has the ball?</span><span data-poss>${pp ? `${pp.home}% – ${pp.away}%` : ''}</span></div>
+        <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
+      </div>
+      <div class="gesture-help"><span>${ic('hand', 'sm')}<b>Tap</b> all actions</span><span><b>Double-tap</b> shot · keeper: save</span><span><b>Hold</b> goal</span></div>
+      <div class="pcols" id="pcols">${col('home')}${col('away')}</div>
+      <div class="section" style="margin-top:18px"><div class="section-head"><h2>Recent</h2>${m.events.length > 6 ? `<span class="hint">${m.events.length} total</span>` : ''}</div>
+        <div class="card">${recent.map(e => `<div class="ev-item"><span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
+          <div class="grow"><b>${esc(EV_LABEL[e.type])}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(shortName(e.assist))})</span>` : ''}<div class="sm">${e.minute != null ? e.minute + "'" : ''}</div></div>
+          <button class="btn ghost sm" data-undo-ev="${e.id}" aria-label="Delete">${ic('x')}</button></div>`).join('') || '<div class="empty">Nothing yet. Tap a player to start.</div>'}</div></div>
+    </div>`;
+  }
+
+  // Undo toast with an action button
+  let undoT;
+  function undoToast(msg, fn) {
+    const el = document.getElementById('toast');
+    el.innerHTML = `<span>${esc(msg)}</span><button id="undo-btn">Undo</button>`;
+    el.classList.remove('hidden'); el.classList.add('has-undo');
+    clearTimeout(undoT); clearTimeout(toastT);
+    document.getElementById('undo-btn').onclick = async () => { el.classList.add('hidden'); await fn(); toast('Undone'); };
+    undoT = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('has-undo'); }, 5000);
+  }
+
+  async function record(mid, side, type, tile, extra = {}) {
+    const name = tile?.dataset.name || '';
+    const out = await padApi('addEvent', { id: mid, event: { type, side, player: name, playerId: tile?.dataset.pid || '', minute: '', ...extra } });
+    if (!out) return null;
+    buzz(type === 'goal' ? [30, 40, 30] : 15);
+    undoToast(`${EV_LABEL[type]}${name ? ' · ' + shortName(name) : ''}`, () => padApi('removeEvent', { id: mid, eventId: out.eventId }));
+    return out.eventId;
+  }
+
+  async function goalFlow(mid, tile) {
+    const side = tile.dataset.side;
+    const eventId = await record(mid, side, 'goal', tile);
+    if (!eventId) return;
+    const m = S.matches.find(x => x.id === mid);
+    const mates = padPlayers(m, side).filter(p => p.id !== tile.dataset.pid);
+    if (!mates.length) return;
+    openModal(`<h3>Goal${tile.dataset.name ? ' — ' + esc(shortName(tile.dataset.name)) : ''}</h3><div class="hint" style="margin:-8px 0 12px">Who assisted?</div>
+      <div class="assist-grid">${mates.filter(p => !p.bench).concat(mates.filter(p => p.bench)).map(p => `<button class="btn sec" data-ast="${p.id}" data-astname="${esc(p.name)}"><span class="no sm" style="background:${esc(team(m[side])?.color || '#888')}">${esc(p.number || '')}</span>${esc(shortName(p.name))}</button>`).join('')}</div>
+      <div class="actions"><button class="btn dark" data-close style="flex:1">No assist</button></div>`);
+    document.querySelectorAll('[data-ast]').forEach(b => b.onclick = async () => {
+      closeModal();
+      if (await padApi('setAssist', { id: mid, eventId, assist: b.dataset.astname, assistId: b.dataset.ast })) toast('Assist · ' + shortName(b.dataset.astname));
+    });
+  }
+
+  function actionSheet(mid, tile) {
+    const gk = !!tile.dataset.gk, side = tile.dataset.side;
+    const m = S.matches.find(x => x.id === mid);
+    const acts = [
+      ['goal', 'ball', 'Goal', 'green'], ['shot_off', 'miss', 'Shot (missed)'], ['shot_on', 'target', 'Shot on target'],
+      ['save', 'shield', 'Save', gk ? 'hl' : ''], ['interception', 'swap', 'Interception'], ['tackle', 'boot', 'Tackle'],
+      ['foul', 'whistle', 'Foul'], ['yellow', null, 'Yellow card'], ['red', null, 'Red card'], ['og', 'ball', 'Own goal'],
+    ];
+    if (gk) acts.unshift(acts.splice(3, 1)[0]);
+    openModal(`<div class="sheet-head"><span class="no" style="background:${esc(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
+        <div><h3 style="margin:0">${esc(tile.dataset.name || 'Other player')}</h3><div class="hint">${esc(team(m[side])?.name || '')}</div></div></div>
+      <div class="act-grid">${acts.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" data-close style="flex:1">Cancel</button></div>`);
+    document.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+      const t = b.dataset.act;
+      closeModal();
+      if (t === 'goal') return goalFlow(mid, tile);
+      if (t === 'og') return record(mid, other(side), 'og', tile); // own goal counts for the other team
+      record(mid, side, t, tile);
+    });
+  }
+
+  function bindScore(id) {
+    // PIN keypad
+    document.querySelectorAll('[data-key]').forEach(b => b.onclick = async () => {
+      const k = b.dataset.key;
+      if (k === 'del') pinBuf = pinBuf.slice(0, -1); else if (pinBuf.length < 4) pinBuf += k;
+      buzz(8);
+      if (pinBuf.length === 4) {
+        const res = await fetch('/api/scorer/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pinBuf }) });
+        const out = await res.json().catch(() => ({}));
+        pinBuf = '';
+        if (!res.ok) { toast(out.error || 'Wrong PIN'); buzz([60, 40, 60]); render(); document.querySelector('.pin-dots')?.classList.add('shake'); return; }
+        scorer = { token: out.token, ...out.scorer }; localStorage.setItem('tl_scorer', JSON.stringify(scorer));
+        toast('Welcome, ' + scorer.name.split(' ')[0]);
+      }
+      render();
+    });
+    const lo = document.getElementById('sc-logout');
+    if (lo) lo.onclick = () => { scorer = null; localStorage.removeItem('tl_scorer'); render(); };
+    if (!id) return;
+    const m = S.matches.find(x => x.id === id);
+    if (!canScore(m)) return;
+    const st = document.querySelector('[data-pstatus]');
+    if (st) st.onclick = () => {
+      const s2 = st.dataset.pstatus;
+      if (s2 === 'ft' && !confirm('End the match? (Full time)')) return;
+      padApi('setStatus', { id, status: s2 }).then(o => o && buzz(40));
+    };
+    document.querySelectorAll('[data-pside]').forEach(b => b.onclick = () => { padApi('setPossession', { id, side: b.dataset.pside }); buzz(10); });
+    document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
+    document.querySelectorAll('[data-undo-ev]').forEach(b => b.onclick = () => padApi('removeEvent', { id, eventId: b.dataset.undoEv }).then(o => o && toast('Deleted')));
+
+    // Gestures on player tiles: tap = action sheet, double-tap = shot (keeper: save), hold = goal
+    const pad = document.getElementById('pcols');
+    let press = null, last = { key: null, t: 0 }, tapTimer = null;
+    const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('pressed'); } press = null; };
+    pad.addEventListener('contextmenu', e => { if (e.target.closest('.ptile')) e.preventDefault(); });
+    pad.addEventListener('pointerdown', e => {
+      const tile = e.target.closest('.ptile'); if (!tile) return;
+      clear();
+      tile.classList.add('pressed');
+      press = { tile, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => {
+        if (!press) return;
+        press.long = true; tile.classList.remove('pressed'); tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 500);
+        clearTimeout(tapTimer); last = { key: null, t: 0 };
+        goalFlow(id, tile);
+      }, 550) };
+    });
+    pad.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); });
+    pad.addEventListener('pointercancel', clear);
+    pad.addEventListener('pointerup', () => {
+      if (!press) return;
+      const { tile, long } = press; clear();
+      if (long) return;
+      const key = tile.dataset.side + tile.dataset.pid, now = Date.now();
+      if (last.key === key && now - last.t < 320) {
+        clearTimeout(tapTimer); last = { key: null, t: 0 };
+        tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 400);
+        record(id, tile.dataset.side, tile.dataset.gk ? 'save' : 'shot_off', tile);
+      } else {
+        last = { key, t: now };
+        tapTimer = setTimeout(() => { last = { key: null, t: 0 }; actionSheet(id, tile); }, 320);
+      }
+    });
+  }
+
+  // live possession % on the pad
+  setInterval(() => {
+    const el = document.querySelector('[data-poss]'); if (!el || !S) return;
+    const m = S.matches.find(x => x.id === route().id); const pp = m && possPct(m);
+    el.textContent = pp ? `${pp.home}% – ${pp.away}%` : '';
+  }, 1000);
 
   // ------------------------------------------------------------------ event binding
   function bindView(r) {
@@ -915,7 +1296,7 @@
       return;
     }
     const on = (sel, fn) => $app.querySelectorAll(sel).forEach(el => el.onclick = e => fn(el, e));
-    document.getElementById('logout').onclick = () => { token = ''; localStorage.removeItem('tl_admin'); render(); };
+    document.getElementById('logout').onclick = () => { token = ''; adminScorers = null; localStorage.removeItem('tl_admin'); render(); };
     on('[data-atab]', el => { adminTab = el.dataset.atab; render(); });
     on('[data-goal]', el => { const [id, s] = el.dataset.goal.split('|'); eventForm(id, s, 'goal'); });
     on('[data-card]', el => { const [id, s] = el.dataset.card.split('|'); eventForm(id, s, 'card'); });
@@ -947,6 +1328,9 @@
       document.getElementById('clr-pens').onclick = async () => { await api('updateMatch', { match: { id: m.id, penalties: null } }); closeModal(); };
     });
     on('[data-lineup]', el => matchLineup(el.dataset.lineup));
+    on('[data-assign]', el => assignScorerModal(el.dataset.assign));
+    on('[data-events]', el => eventsModal(el.dataset.events));
+    bindScorersTab();
     on('[data-ref]', el => refereePicker(el.dataset.ref));
     const os = document.getElementById('open-setup'); if (os) os.onclick = () => setupWizard();
     on('[data-stats]', el => statsForm(el.dataset.stats));

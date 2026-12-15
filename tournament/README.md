@@ -25,6 +25,27 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 - **Post-match stats:** possession (auto 100%), shots, on target, passes, corners, fouls, offsides, saves
 - **Settings:** name, venue, dates, half length, points, announcement, backup / restore / reset
 
+## Sideline scoring (Score pad)
+One person per ground enters every action live from their phone.
+
+| Step | Who | What |
+|---|---|---|
+| 1 | Organiser | Admin › **Scorers** › add a person → gets a 4-digit PIN |
+| 2 | Organiser | Assign matches: "Give all matches on Pitch 1", or per match via **Scorer** in Live control |
+| 3 | Organiser | Tap **Send** → WhatsApp message with link + PIN |
+| 4 | Scorer | Opens `/#/score`, types PIN, sees only their matches |
+
+**On the pad (both teams' players as big tiles):**
+| Gesture | Records |
+|---|---|
+| Tap | Action menu: goal, shot, shot on target, save, interception, tackle, foul, cards, own goal |
+| Double-tap | Shot (on a goalkeeper: Save) |
+| Hold | Goal → pick who assisted |
+| Team buttons | Corner, Offside |
+| "Who has the ball?" | Possession clock → possession % |
+
+Every action shows an **Undo** for 5 seconds. Stats (shots, on target, saves, interceptions, tackles, fouls, corners, offsides, possession) build automatically; a keeper's save counts as a shot on target for the other team. The organiser sees every entry under **Events** and can delete it, or override any stat in **Stats**. New PIN = old one stops working instantly. PINs are never sent to the public site; scorers can only touch matches assigned to them.
+
 ## Run locally
 ```bash
 cd tournament

@@ -51,6 +51,7 @@ function emptyState() {
     },
     teams: [],
     matches: [],
+    scorers: [], // { id, name, pin } — sideline data-entry people (never sent to the public)
     updatedAt: Date.now(),
   };
 }
@@ -112,7 +113,9 @@ function newMatch(p = {}) {
     clockOffset: 0,
     penalties: null, // { home, away }
     lineups: { home: null, away: null }, // { formation, starters: [playerId], subs: [playerId] }
-    stats: null, // { home: {possession, shots, ...}, away: {...} }
+    stats: null, // manual override { home: {possession, shots, ...}, away: {...} }
+    scorerId: null, // sideline scorer allowed to enter this match
+    poss: { home: 0, away: 0, side: null, since: null }, // live possession clock (ms)
     events: [], // { id, type: goal|og|yellow|red, side: home|away, player, minute }
   };
 }
@@ -163,8 +166,9 @@ async function flushDb() {
 // Bring older saved data up to the current shape.
 function migrate() {
   state.tournament = { ...emptyState().tournament, ...state.tournament };
+  state.scorers ||= [];
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
-  for (const m of state.matches) { m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
+  for (const m of state.matches) { m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 function save() {
@@ -234,7 +238,18 @@ const findMatch = id => {
   return m;
 };
 const clean = v => String(v ?? '').trim().slice(0, 120);
-const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', 'offsides', 'saves', 'passes'];
+const EVENT_TYPES = ['goal', 'og', 'yellow', 'red', 'shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
+function newPin() {
+  const used = new Set((state?.scorers || []).map(x => x.pin));
+  let pin;
+  do pin = String(crypto.randomInt(0, 10000)).padStart(4, '0'); while (used.has(pin));
+  return pin;
+}
+function stopPossession(m) {
+  if (m.poss?.side && m.poss.since) m.poss[m.poss.side] += Date.now() - m.poss.since;
+  if (m.poss) { m.poss.side = null; m.poss.since = null; }
+}
+const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', 'offsides', 'saves', 'passes', 'interceptions', 'tackles'];
 const cleanFormation = f => (String(f || '').match(/\d+/g) || []).slice(0, 6).join('-') || '';
 const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch', 'referee'];
 
@@ -299,6 +314,31 @@ const actions = {
     if (out.home.possession != null && out.away.possession == null) out.away.possession = Math.max(0, 100 - out.home.possession);
     m.stats = out;
   },
+  addScorer({ name }) {
+    if (!clean(name)) throw new Error('Name required');
+    state.scorers.push({ id: uid(), name: clean(name), pin: newPin() });
+  },
+  updateScorer({ id, name, newPin: regen }) {
+    const sc = state.scorers.find(x => x.id === id);
+    if (!sc) throw new Error('Scorer not found');
+    if (clean(name)) sc.name = clean(name);
+    if (regen) sc.pin = newPin(); // old PIN stops working immediately
+  },
+  deleteScorer({ id }) {
+    state.scorers = state.scorers.filter(x => x.id !== id);
+    for (const m of state.matches) if (m.scorerId === id) m.scorerId = null;
+  },
+  assignScorer({ id, scorerId }) {
+    const m = findMatch(id);
+    if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');
+    m.scorerId = scorerId || null;
+  },
+  assignScorerPitch({ pitch, scorerId }) {
+    if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');
+    let n = 0;
+    for (const m of state.matches) if ((m.pitch || '') === (pitch || '') && m.status !== 'ft') { m.scorerId = scorerId || null; n++; }
+    if (!n) throw new Error('No unfinished matches on that pitch');
+  },
   deleteTeam({ id }) {
     if (state.matches.some(m => (m.home === id || m.away === id) && m.status !== 'scheduled')) throw new Error('Team has played matches — delete those first');
     state.teams = state.teams.filter(t => t.id !== id);
@@ -326,15 +366,36 @@ const actions = {
     const half = state.tournament.halfMinutes || 0;
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
     m.status = status;
+    if (status !== '1h' && status !== '2h') stopPossession(m);
+    if (status === 'scheduled') m.poss = { home: 0, away: 0, side: null, since: null };
     if (status === '1h') { m.clockStart = Date.now(); m.clockOffset = 0; }
     else if (status === '2h') { m.clockStart = Date.now(); m.clockOffset = half; }
     else m.clockStart = null;
     if (status === 'scheduled') m.clockOffset = 0;
   },
-  addEvent({ id, event }) {
+  addEvent({ id, event }, by = 'admin') {
     const m = findMatch(id);
-    if (!['goal', 'og', 'yellow', 'red'].includes(event.type) || !['home', 'away'].includes(event.side)) throw new Error('Bad event');
-    m.events.push({ id: uid(), type: event.type, side: event.side, player: clean(event.player), minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute });
+    if (!EVENT_TYPES.includes(event.type) || !['home', 'away'].includes(event.side)) throw new Error('Bad event');
+    const e = {
+      id: uid(), type: event.type, side: event.side, player: clean(event.player),
+      minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute, by, at: Date.now(),
+    };
+    if (event.playerId) e.playerId = clean(event.playerId);
+    if (event.type === 'goal' && clean(event.assist)) { e.assist = clean(event.assist); if (event.assistId) e.assistId = clean(event.assistId); }
+    m.events.push(e);
+    return { eventId: e.id };
+  },
+  setAssist({ id, eventId, assist, assistId }) {
+    const e = findMatch(id).events.find(x => x.id === eventId);
+    if (!e || e.type !== 'goal') throw new Error('Goal not found');
+    e.assist = clean(assist) || undefined; e.assistId = clean(assistId) || undefined;
+  },
+  setPossession({ id, side }) {
+    const m = findMatch(id);
+    if (side && !['home', 'away'].includes(side)) throw new Error('Bad side');
+    const was = m.poss.side;
+    stopPossession(m);
+    if (side && side !== was) { m.poss.side = side; m.poss.since = Date.now(); }
   },
   removeEvent({ id, eventId }) {
     const m = findMatch(id);
@@ -385,7 +446,57 @@ function isAdmin(req) {
 }
 
 app.get('/health', (_req, res) => res.json({ ok: true, storage: pool ? 'postgres' : 'file' }));
-app.get('/api/state', (_req, res) => res.json(state));
+// The public never sees scorer names or PINs.
+const publicState = () => ({ ...state, scorers: undefined });
+const broadcast = () => io.emit('state', publicState());
+app.get('/api/state', (_req, res) => res.json(publicState()));
+
+// ---- Sideline scorers: 4-digit PIN, limited to the matches assigned to them
+const scorerToken = sc => crypto.createHmac('sha256', ADMIN_TOKEN).update(`scorer:${sc.id}:${sc.pin}`).digest('hex');
+function scorerFrom(req) {
+  const t = String(req.get('x-scorer-token') || '');
+  return t && state.scorers.find(sc => {
+    const want = scorerToken(sc);
+    return want.length === t.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(t));
+  });
+}
+const pinTries = new Map(); // ip -> { n, until }
+app.post('/api/scorer/login', (req, res) => {
+  const ip = req.ip, now = Date.now(), rec = pinTries.get(ip) || { n: 0, until: 0 };
+  if (rec.until > now) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
+  const pin = String(req.body?.pin || '').trim();
+  const sc = /^\d{4}$/.test(pin) && state.scorers.find(x => x.pin === pin);
+  if (!sc) {
+    rec.n++; if (rec.n >= 8) { rec.until = now + 15 * 60000; rec.n = 0; }
+    pinTries.set(ip, rec);
+    return res.status(401).json({ error: 'Wrong PIN' });
+  }
+  pinTries.delete(ip);
+  res.json({ token: scorerToken(sc), scorer: { id: sc.id, name: sc.name } });
+});
+app.get('/api/scorer/me', (req, res) => {
+  const sc = scorerFrom(req);
+  if (!sc) return res.status(401).json({ error: 'PIN changed or access removed' });
+  res.json({ id: sc.id, name: sc.name });
+});
+const SCORER_ACTIONS = ['setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
+app.post('/api/scorer/action', (req, res) => {
+  const sc = scorerFrom(req);
+  if (!sc) return res.status(401).json({ error: 'PIN changed or access removed' });
+  const { type, ...payload } = req.body || {};
+  if (!SCORER_ACTIONS.includes(type)) return res.status(403).json({ error: 'Not allowed' });
+  const m = state.matches.find(x => x.id === payload.id);
+  if (!m || m.scorerId !== sc.id) return res.status(403).json({ error: 'This match is not assigned to you' });
+  try {
+    const out = actions[type](payload, 'scorer:' + sc.name);
+    save(); broadcast();
+    res.json({ ok: true, ...(out || {}) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/admin/scorers', (req, res) => {
+  if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+  res.json(state.scorers);
+});
 
 app.post('/api/login', (req, res) => {
   if (String(req.body?.password || '') !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Wrong password' });
@@ -398,10 +509,10 @@ app.post('/api/action', (req, res) => {
   const fn = actions[type];
   if (!fn) return res.status(400).json({ error: 'Unknown action' });
   try {
-    fn(payload);
+    const out = fn(payload, 'admin');
     save();
-    io.emit('state', state);
-    res.json({ ok: true });
+    broadcast();
+    res.json({ ok: true, ...(out || {}) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -412,7 +523,7 @@ app.get('/api/backup', (req, res) => {
   res.json(state);
 });
 
-io.on('connection', socket => socket.emit('state', state));
+io.on('connection', socket => socket.emit('state', publicState()));
 
 loadState().then(() => server.listen(PORT, () => {
   console.log(`Tournament Live on http://localhost:${PORT}`);
