@@ -25,18 +25,10 @@ function emptyState() {
       pointsWin: 3,
       pointsDraw: 1,
       announcement: '',
-      // Team registration (public form)
-      regOpen: false,
-      regDeadline: '',   // shown as text, e.g. "Friday 15 Dec"
-      regFee: '',        // e.g. "BHD 20 per team — pay at the church office"
-      regRules: '',
-      regContact: '',    // organiser WhatsApp number, shown publicly
-      regMaxTeams: 0,    // 0 = no limit
     },
     teams: [],
     matches: [],
     scorers: [], // { id, name, pin } — sideline data-entry people (never sent to the public)
-    registrations: [], // team sign-ups from the public form (contact details never sent to the public)
     updatedAt: Date.now(),
   };
 }
@@ -109,7 +101,6 @@ function newMatch(p = {}) {
 function migrate() {
   state.tournament = { ...emptyState().tournament, ...state.tournament };
   state.scorers ||= [];
-  state.registrations ||= [];
   for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
   for (const m of state.matches) { m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
@@ -222,10 +213,6 @@ const actions = {
     const t = state.tournament;
     for (const k of ['name', 'subtitle', 'location', 'dates']) if (k in tournament) t[k] = clean(tournament[k]);
     if ('announcement' in tournament) t.announcement = String(tournament.announcement || '').slice(0, 1000);
-    if ('regOpen' in tournament) t.regOpen = tournament.regOpen === true || tournament.regOpen === 'true' || tournament.regOpen === 'on';
-    for (const k of ['regDeadline', 'regFee', 'regContact']) if (k in tournament) t[k] = clean(tournament[k]);
-    if ('regRules' in tournament) t.regRules = String(tournament.regRules || '').slice(0, 3000);
-    if ('regMaxTeams' in tournament) t.regMaxTeams = Math.max(0, Math.round(+tournament.regMaxTeams || 0));
     for (const k of ['halfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
     if ('playersPerSide' in tournament) t.playersPerSide = Math.min(11, Math.max(3, +tournament.playersPerSide || 7));
     if ('rollingSubs' in tournament) t.rollingSubs = !!tournament.rollingSubs && tournament.rollingSubs !== 'false';
@@ -236,55 +223,12 @@ const actions = {
   },
   addTeam({ team }) {
     if (!clean(team.name)) throw new Error('Team name required');
-    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5', org: clean(team.org), players: [], formation: '', starters: [] });
+    state.teams.push({ id: uid(), name: clean(team.name), short: clean(team.short).slice(0, 4).toUpperCase(), group: clean(team.group).toUpperCase(), color: clean(team.color) || '#1e88e5', players: [], formation: '', starters: [] });
   },
-  // ---- Team registration
-  submitRegistration({ reg }) {
-    const T = state.tournament;
-    if (!T.regOpen) throw new HttpError(403, 'Registration is closed');
-    const active = state.registrations.filter(r => r.status !== 'rejected').length;
-    if (T.regMaxTeams && active >= T.regMaxTeams) throw new HttpError(403, 'Registration is full');
-    reg = reg || {};
-    const name = clean(reg.team), captain = clean(reg.captain), phone = String(reg.phone || '').replace(/[^\d+]/g, '').slice(0, 16);
-    if (name.length < 2) throw new HttpError(400, 'Team name is required');
-    if (captain.length < 2) throw new HttpError(400, "Captain's name is required");
-    if (phone.replace(/\D/g, '').length < 7) throw new HttpError(400, 'A valid phone / WhatsApp number is required');
-    const taken = n => n.toLowerCase() === name.toLowerCase();
-    if (state.teams.some(t => taken(t.name)) || state.registrations.some(r => r.status !== 'rejected' && taken(r.team))) throw new HttpError(400, 'That team name is already registered');
-    const players = (Array.isArray(reg.players) ? reg.players : []).filter(p => clean(p?.name)).slice(0, 40)
-      .map(p => ({ name: clean(p.name), number: clean(p.number).slice(0, 3), pos: ['GK', 'DF', 'MF', 'FW'].includes(p.pos) ? p.pos : '' }));
-    const min = T.playersPerSide || 1, max = T.squadMax || 40;
-    if (players.length < min) throw new HttpError(400, `Add at least ${min} players`);
-    if (players.length > max) throw new HttpError(400, `Maximum ${max} players per team`);
-    if (!reg.agree) throw new HttpError(400, 'Please agree to the rules');
-    const ref = uid().slice(0, 5).toUpperCase();
-    state.registrations.push({
-      id: uid(), ref, at: Date.now(), status: 'pending', paid: false,
-      team: name, org: clean(reg.org), captain, phone, email: clean(reg.email).slice(0, 80),
-      color: /^#[0-9a-f]{6}$/i.test(reg.color) ? reg.color : '#1e88e5', players, notes: String(reg.notes || '').slice(0, 500),
-    });
-    return { ref };
-  },
-  approveRegistration({ id, group }) {
-    const r = state.registrations.find(x => x.id === id);
-    if (!r) throw new Error('Registration not found');
-    if (r.status === 'approved') throw new Error('Already approved');
-    if (state.teams.some(t => t.name.toLowerCase() === r.team.toLowerCase())) throw new Error('A team with this name already exists');
-    const team = {
-      id: uid(), name: r.team, short: r.team.split(/\s+/).map(w => w[0]).join('').slice(0, 4).toUpperCase(), group: clean(group).toUpperCase(),
-      color: r.color, org: r.org, players: r.players.map(p => ({ id: uid(), ...p })), formation: '', starters: [],
-    };
-    state.teams.push(team);
-    r.status = 'approved'; r.teamId = team.id;
-  },
-  rejectRegistration({ id }) { const r = state.registrations.find(x => x.id === id); if (!r) throw new Error('Registration not found'); r.status = 'rejected'; },
-  setRegistrationPaid({ id, paid }) { const r = state.registrations.find(x => x.id === id); if (!r) throw new Error('Registration not found'); r.paid = !!paid; },
-  deleteRegistration({ id }) { state.registrations = state.registrations.filter(x => x.id !== id); },
   updateTeam({ team }) {
     const t = state.teams.find(x => x.id === team.id);
     if (!t) throw new Error('Team not found');
     if ('name' in team) t.name = clean(team.name) || t.name;
-    if ('org' in team) t.org = clean(team.org);
     if ('short' in team) t.short = clean(team.short).slice(0, 4).toUpperCase();
     if ('group' in team) t.group = clean(team.group).toUpperCase();
     if ('color' in team) t.color = clean(team.color) || t.color;
@@ -499,7 +443,7 @@ function migrateState(s) { return run(s, () => migrate()).state; }
 function newDemoState() { return demoState(); }
 
 // The public never sees scorer names or PINs.
-const publicState = s => ({ ...s, scorers: undefined, registrations: undefined });
+const publicState = s => ({ ...s, scorers: undefined });
 
 const scorerToken = (sc, secret) => crypto.createHmac('sha256', secret).update(`scorer:${sc.id}:${sc.pin}:${sc.ver || 0}`).digest('hex');
 function scorerFromToken(s, token, secret) {
