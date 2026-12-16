@@ -72,10 +72,11 @@ Then:
 - If live updates seem slow: Supabase → **Realtime → Settings** → make sure public channels are allowed.
 
 ## Region tip
-`vercel.json` runs the API in **Mumbai (`bom1`)**. If your Supabase project is somewhere else, change `"regions"` to the closest match:
+`vercel.json` runs the API in **Tokyo (`hnd1`)**, matching this project's Supabase region (ap-northeast-1). If your Supabase project is somewhere else, change `"regions"` to the closest match:
 
 | Supabase region | Vercel region |
 |---|---|
+| Mumbai | `bom1` |
 | Frankfurt | `fra1` |
 | Singapore | `sin1` |
 | London | `lhr1` |

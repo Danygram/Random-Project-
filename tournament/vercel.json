@@ -4,7 +4,7 @@
   "installCommand": "npm install",
   "outputDirectory": "public",
   "regions": [
-    "bom1"
+    "hnd1"
   ],
   "functions": {
     "api/index.js": {
