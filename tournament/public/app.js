@@ -742,7 +742,8 @@
         ${tool(`data-lineup="${m.id}"`, 'shirt', 'Lineups', m.lineups && (m.lineups.home || m.lineups.away) ? ic('check', 'ok') : '')}
         ${tool(`data-stats="${m.id}"`, 'chart', 'Stats', m.stats ? ic('check', 'ok') : '')}
         ${m.stage === 'knockout' ? tool(`data-pens="${m.id}"`, 'ball', 'Penalties') : ''}
-        ${m.status !== 'scheduled' ? tool(`data-undo="${m.id}"`, 'reset', 'Reset') : ''}
+        ${canUndoStatus(m) ? tool(`data-undostat="${m.id}|${m.status}"`, 'reset', UNDO_LABEL[m.status]) : ''}
+        ${m.status !== 'scheduled' ? tool(`data-undo="${m.id}"`, 'x', 'Reset match') : ''}
       </div></div>`;
   }
 
@@ -1266,8 +1267,13 @@
     if (type === 'addEvent') { if (!m.events.some(e => e.id === p.event.id)) m.events.push({ ...p.event, by: 'offline', at }); }
     else if (type === 'removeEvent') m.events = m.events.filter(e => e.id !== p.eventId);
     else if (type === 'setAssist') { const e = m.events.find(x => x.id === p.eventId); if (e) { e.assist = p.assist; e.assistId = p.assistId; } }
+    else if (type === 'undoStatus') {
+      if (m.status !== p.from || !(m.statusLog || []).length) return;
+      const prev = m.statusLog.pop(); m.status = prev.status; m.clockStart = prev.clockStart; m.clockOffset = prev.clockOffset;
+    }
     else if (type === 'setStatus') {
       if (m.status === p.status) return;
+      m.statusLog = (m.statusLog || []).concat([{ status: m.status, clockStart: m.clockStart, clockOffset: m.clockOffset }]);
       m.status = p.status;
       if (p.status === '1h') { m.clockStart = at; m.clockOffset = 0; }
       else if (p.status === '2h') { m.clockStart = at; m.clockOffset = halfFor(m); }
@@ -1375,7 +1381,7 @@
     try {
       if (!hapticEl) {
         hapticEl = document.createElement('label'); hapticEl.setAttribute('aria-hidden', 'true');
-        hapticEl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+        hapticEl.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;overflow:hidden;opacity:0.01;pointer-events:none;z-index:-1';
         const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
         hapticEl.appendChild(i); document.body.appendChild(hapticEl);
       }
@@ -1517,7 +1523,11 @@
       </div>
       <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
       ${!can('clock') ? `<div class="hint pad-note">${ic('clock', 'sm')}${m.status === 'scheduled' ? 'Waiting for the organiser to start the match' : 'The organiser controls the match clock'}</div>`
-        : next ? `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>` : `<div class="hint" style="text-align:center;margin:8px 0">Full time. You can still fix events below.</div>`}
+        : next ? (['ht', 'ft'].includes(next[0])
+            ? `<button class="status-hold ${next[0]}" data-statushold="${next[0]}"><span class="gh-fill"></span><span class="gh-txt">${ic(next[1])}<b>${next[2]}</b><small>hold 3 s</small></span></button>`
+            : `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>`)
+          : `<div class="hint" style="text-align:center;margin:8px 0">Full time. You can still fix events below.</div>`}
+      ${can('clock') && canUndoStatus(m) ? `<button class="btn ghost undo-status" data-undostatus="${m.status}">${ic('reset')}${UNDO_LABEL[m.status]}</button>` : ''}
       ${can('possession') ? `<div class="poss ${live ? '' : 'off'}">
         <div class="poss-lbl"><span>Who has the ball?</span><span data-poss>${pp ? `${pp.home}% – ${pp.away}%` : ''}</span></div>
         <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
@@ -1531,6 +1541,8 @@
     </div>`;
   }
 
+  const UNDO_LABEL = { ht: 'Undo half time', '2h': 'Undo 2nd half start', ft: 'Undo full time' };
+  const canUndoStatus = m => ['ht', '2h', 'ft'].includes(m.status) && (m.statusLog || []).length && m.statusLog[m.statusLog.length - 1].status !== 'scheduled';
   function gestureHelp(m) {
     const can = k => padCan(m, k), out = [];
     if (can('goal') || can('og')) out.push(['Hold GOAL 2 s', 'goal']);
@@ -1658,11 +1670,28 @@
     const m = S.matches.find(x => x.id === id);
     if (!canScore(m)) return;
     const st = document.querySelector('[data-pstatus]');
-    if (st) st.onclick = () => {
-      const s2 = st.dataset.pstatus;
-      if (s2 === 'ft' && !confirm('End the match? (Full time)')) return;
-      padApi('setStatus', { id, status: s2 }).then(o => o && buzz(40));
-    };
+    if (st) st.onclick = () => { buzz(20); padApi('setStatus', { id, status: st.dataset.pstatus }); };
+    // Half time / Full time: hold 3 s (no accidental whistle), then Undo is offered
+    const sh = document.querySelector('[data-statushold]');
+    if (sh) {
+      let timer = null, started = 0, done = false;
+      const label = { ht: 'Half time', ft: 'Full time' }[sh.dataset.statushold];
+      const stop = hint => { if (!timer) return; clearTimeout(timer); timer = null; sh.classList.remove('holding'); if (hint && Date.now() - started > 120) toast(`Keep holding for 3 seconds to set ${label}`); };
+      sh.addEventListener('contextmenu', e => e.preventDefault());
+      sh.addEventListener('pointerdown', e => {
+        e.preventDefault(); done = false; started = Date.now(); sh.classList.add('holding'); buzz(10);
+        timer = setTimeout(async () => {
+          timer = null; done = true; sh.classList.remove('holding'); buzz([40, 30, 40]);
+          const to = sh.dataset.statushold;
+          if (await padApi('setStatus', { id, status: to })) undoToast(label, () => padApi('undoStatus', { id, from: to }));
+        }, 3000);
+      });
+      sh.addEventListener('pointerup', () => { if (done) buzz(20); stop(true); }); // iPhone: haptic only works on a touch
+      sh.addEventListener('pointerleave', () => stop(false));
+      sh.addEventListener('pointercancel', () => stop(false));
+    }
+    const us = document.querySelector('[data-undostatus]');
+    if (us) us.onclick = () => { buzz(20); padApi('undoStatus', { id, from: us.dataset.undostatus }).then(o => o && toast(`${UNDO_LABEL[us.dataset.undostatus].replace('Undo ', '')} undone`)); };
     const pm = document.querySelector('[data-padmode]');
     if (pm) pm.onclick = async () => { await api('setMatchMode', { id, mode: pm.dataset.padmode }); toast(`This match: ${modeName(pm.dataset.padmode)} scoring`); };
     document.querySelectorAll('[data-pside]').forEach(b => b.onclick = () => { padApi('setPossession', { id, side: b.dataset.pside }); buzz(10); });
@@ -1685,7 +1714,7 @@
         started = Date.now(); btn.classList.add('holding'); buzz(10);
         timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); }, 2000);
       });
-      btn.addEventListener('pointerup', () => stop(true));
+      btn.addEventListener('pointerup', () => { if (!timer && Date.now() - started >= 2000) buzz(20); stop(true); }); // iPhone: haptic on the touch
       btn.addEventListener('pointerleave', () => stop(false));
       btn.addEventListener('pointercancel', () => stop(false));
     });
@@ -1812,6 +1841,7 @@
     });
     on('[data-lineup]', el => matchLineup(el.dataset.lineup));
     on('[data-assign]', el => assignScorerModal(el.dataset.assign));
+    on('[data-undostat]', el => { const [id, from] = el.dataset.undostat.split('|'); api('undoStatus', { id, from }).then(() => toast('Undone')); });
     on('[data-showstats]', async el => {
       const show = !el.dataset.on;
       await api('setShowStats', { id: el.dataset.showstats, show });

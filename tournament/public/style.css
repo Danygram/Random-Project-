@@ -745,3 +745,14 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .pad-switch { min-height: 38px; padding: 8px 10px; }
 .pad-top { grid-template-columns: 42px minmax(0, 1fr) auto; }
 .pad-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; white-space: normal; }
+
+/* Half time / Full time: hold 3 s */
+.status-hold { position: relative; overflow: hidden; width: 100%; min-height: 54px; margin-top: 12px; border-radius: 14px; border: 2px solid var(--ink); background: #fff; color: var(--ink);
+  touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.status-hold .gh-fill { position: absolute; inset: 0; width: 0; background: var(--ink); }
+.status-hold.holding .gh-fill { width: 100%; transition: width 3s linear; }
+.status-hold .gh-txt { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; }
+.status-hold .gh-txt b { font-weight: 800; }
+.status-hold .gh-txt small { font-size: 11px; font-weight: 700; opacity: .6; }
+.status-hold.holding .gh-txt { color: #fff; }
+.undo-status { width: 100%; margin-top: 8px; }

@@ -61,6 +61,7 @@ Safety: joining with a number that's already in the lobby logs the old phone out
 |---|---|
 | **Hold a team's GOAL button 2 s** | Goal for that team → pick who scored (or **Own goal** → which opponent) → who assisted |
 | **Hold a player ½ s** | Action menu: shot, shot on target, save, interception, tackle, foul, cards |
+| **Hold Half time / Full time 3 s** | Sets HT / FT; an **Undo** button then stays on the pad (also undoes "Start 2nd half"). The clock carries on as if it never happened |
 | Quick taps | Do nothing (no accidental entries) |
 
 **Possession:** foul, card, corner, offside, missed shot, goal and own goal stop possession (dead ball); interception and tackle hand it to that team. If the ball is in play with nobody in possession for 20 s, the phone vibrates and asks who has it ("Game hasn't restarted yet" snoozes 10 s).

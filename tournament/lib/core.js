@@ -187,7 +187,7 @@ const allowed = (key, m) => {
   const c = state.tournament.scorerControls; return !c || !!c[key];
 };
 function scorerMayDo(type, payload, m) {
-  if (type === 'setStatus') return allowed('clock', m);
+  if (type === 'setStatus' || type === 'undoStatus') return allowed('clock', m);
   if (type === 'setPossession') return allowed('possession', m);
   if (type === 'setAssist') return allowed('assist', m);
   if (type === 'addEvent') {
@@ -390,15 +390,27 @@ const actions = {
     const half = halfFor(m), t = actionTime(ago);
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
     if (m.status === status) return; // sent twice (offline retry): nothing to do
+    // remember where we were, so half time / full time / 2nd half can be undone
+    m.statusLog = (m.statusLog || []).concat([{ status: m.status, clockStart: m.clockStart, clockOffset: m.clockOffset }]).slice(-10);
     m.status = status;
     if (status !== '1h' && status !== '2h') stopPossession(m, t);
     // Back to "not started" = undo the match everywhere: its goals, cards and stats are removed.
-    if (status === 'scheduled') { m.poss = { home: 0, away: 0, side: null, since: null }; m.events = []; m.stats = null; m.penalties = null; }
+    if (status === 'scheduled') { m.poss = { home: 0, away: 0, side: null, since: null }; m.events = []; m.stats = null; m.penalties = null; m.statusLog = []; }
     if (status === '1h' || status === '2h') { stopPossession(m, t); } // play starts: waiting for first possession
     if (status === '1h') { m.clockStart = t; m.clockOffset = 0; }
     else if (status === '2h') { m.clockStart = t; m.clockOffset = half; }
     else m.clockStart = null;
     if (status === 'scheduled') m.clockOffset = 0;
+  },
+  // Undo the last half time / 2nd half / full time. The clock carries on as if it never happened.
+  undoStatus({ id, from }) {
+    const m = findMatch(id);
+    if (from && m.status !== from) return; // already undone (offline resend)
+    if (!['ht', '2h', 'ft'].includes(m.status) || !m.statusLog?.length) throw new HttpError(409, 'Nothing to undo');
+    const prev = m.statusLog.pop();
+    if (prev.status === 'scheduled') { m.statusLog.push(prev); throw new HttpError(409, 'Nothing to undo'); }
+    stopPossession(m);
+    m.status = prev.status; m.clockStart = prev.clockStart; m.clockOffset = prev.clockOffset;
   },
   addEvent({ id, event }, by = 'admin') {
     const m = findMatch(id);
@@ -505,7 +517,7 @@ function applyAction(s, type, payload, by) {
   return run(s, () => fn(payload || {}, by));
 }
 
-const SCORER_ACTIONS = ['setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
+const SCORER_ACTIONS = ['undoStatus', 'setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
 
 // Scorer action: checks the match is theirs and the control is switched on, then applies it.
 function applyScorerAction(s, sc, type, payload) {
