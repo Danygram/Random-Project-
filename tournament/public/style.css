@@ -685,3 +685,15 @@ body.scorer-mode .toast, body.modal-open .toast { bottom: auto; top: calc(12px +
 .ctl-team .btn:disabled { opacity: .35; box-shadow: none; }
 .prekick { display: flex; gap: 8px; align-items: center; justify-content: center; background: #fff; border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
 .pcols.locked .ptile, .pcols.locked .team-acts .btn { opacity: .45; }
+
+/* Team GOAL button: hold 3 s (fills up) */
+.goal-hold { position: relative; overflow: hidden; width: 100%; min-height: 58px; border-radius: 14px; border: 2px solid var(--c); background: #fff; color: var(--ink);
+  touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; margin-bottom: 4px; }
+.goal-hold .gh-fill { position: absolute; inset: 0; width: 0; background: var(--c); opacity: .9; }
+.goal-hold.holding .gh-fill { width: 100%; transition: width 3s linear; }
+.goal-hold .gh-txt { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; }
+.goal-hold .gh-txt b { font-weight: 900; letter-spacing: .08em; }
+.goal-hold .gh-txt small { font-size: 11px; font-weight: 700; opacity: .65; }
+.goal-hold .gh-txt .ic { width: 20px; height: 20px; }
+.goal-hold.holding .gh-txt { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.pcols.locked .goal-hold { opacity: .45; }

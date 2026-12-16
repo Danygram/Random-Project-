@@ -42,9 +42,9 @@ Safety: joining with a number that's already in the lobby logs the old phone out
 **On the pad (both teams' players as big tiles):**
 | Gesture | Records |
 |---|---|
-| Tap | Action menu: goal, shot, shot on target, save, interception, tackle, foul, cards, own goal |
-| Double-tap | Shot (on a goalkeeper: Save) |
-| Hold | Goal → pick who assisted |
+| **Hold a team's GOAL button 3 s** | Goal for that team → pick who scored (or **Own goal** → which opponent) → who assisted. A short press does nothing |
+| Tap a player | Action menu: shot, shot on target, save, interception, tackle, foul, cards |
+| Double-tap a player | Shot (on a goalkeeper: Save) |
 | Team buttons | Corner, Offside |
 | "Who has the ball?" | Possession clock → possession % |
 

@@ -105,7 +105,10 @@ function migrate() {
   state.scorers ||= [];
   for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; sc.newDevice = !!sc.newDevice; sc.phone ||= ''; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
-  for (const m of state.matches) { if (m.halfMinutes === undefined) m.halfMinutes = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
+  for (const m of state.matches) {
+    // events can only exist once a match has kicked off; clear leftovers from older versions
+    if (m.status === 'scheduled' && m.events?.length) { m.events = []; m.stats = null; m.penalties = null; }
+    if (m.halfMinutes === undefined) m.halfMinutes = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 // ---------------------------------------------------------------------------
@@ -351,7 +354,8 @@ const actions = {
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
     m.status = status;
     if (status !== '1h' && status !== '2h') stopPossession(m);
-    if (status === 'scheduled') m.poss = { home: 0, away: 0, side: null, since: null };
+    // Back to "not started" = undo the match everywhere: its goals, cards and stats are removed.
+    if (status === 'scheduled') { m.poss = { home: 0, away: 0, side: null, since: null }; m.events = []; m.stats = null; m.penalties = null; }
     if (status === '1h') { m.clockStart = Date.now(); m.clockOffset = 0; }
     else if (status === '2h') { m.clockStart = Date.now(); m.clockOffset = half; }
     else m.clockStart = null;

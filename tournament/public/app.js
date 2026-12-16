@@ -263,7 +263,16 @@
     if (t && t.formation && (t.starters || []).some(Boolean)) return { formation: t.formation, starters: t.starters, subs: [], fromDefault: true };
     return null;
   }
-  const shortName = n => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[p.length - 1] : p[0] || ''; };
+  // First name only (that's how people know each other). If two players in the same team share a
+  // first name, add the surname's initial: "Alex S.".
+  const shortName = (n, tid) => {
+    const p = String(n || '').trim().split(/\s+/), f = p[0] || '';
+    if (tid && p.length > 1) {
+      const clash = (team(tid)?.players || []).some(x => x.name !== n && String(x.name || '').trim().split(/\s+/)[0].toLowerCase() === f.toLowerCase());
+      if (clash) return `${f} ${p[p.length - 1][0]}.`;
+    }
+    return f;
+  };
   // sides: [{ tid, lineup, half: 'bottom' | 'top' | 'full' }]
   function pitchHtml(sides) {
     const marks = sides.map(({ tid, lineup, half }) => {
@@ -277,7 +286,7 @@
           const pl = player(tid, pid);
           let x = (j + 1) / (n + 1) * 100, yy = y;
           if (half === 'top') { yy = 100 - y; x = 100 - x; }
-          return `<div class="pl" style="left:${x}%;top:${yy}%"><span class="shirt" style="background:${esc(t?.color || '#888')}">${esc(pl?.number || '')}</span><span class="pn">${esc(pl ? shortName(pl.name) : '—')}</span></div>`;
+          return `<div class="pl" style="left:${x}%;top:${yy}%"><span class="shirt" style="background:${esc(t?.color || '#888')}">${esc(pl?.number || '')}</span><span class="pn">${esc(pl ? shortName(pl.name, tid) : '—')}</span></div>`;
         }).join('');
       }).join('');
     }).join('');
@@ -352,7 +361,7 @@
 
   function scorers() {
     const map = new Map();
-    S.matches.forEach(m => m.events.forEach(e => {
+    S.matches.filter(m => isLive(m) || played(m)).forEach(m => m.events.forEach(e => {
       if (!e.player) return;
       const tid = e.type === 'og' ? (e.side === 'home' ? m.away : m.home) : m[e.side];
       const get = (name, t) => { const kk = name.toLowerCase() + '|' + t; if (!map.has(kk)) map.set(kk, { player: name, team: t, goals: 0, assists: 0, yellow: 0, red: 0 }); return map.get(kk); };
@@ -400,7 +409,7 @@
     const live = S.matches.filter(isLive).sort(byKick);
     const upcoming = S.matches.filter(m => m.status === 'scheduled').sort(byKick).slice(0, 5);
     const results = S.matches.filter(played).sort(byKick).reverse().slice(0, 5);
-    const totalGoals = S.matches.reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
+    const totalGoals = S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
     return `
       <section class="hero">
         <div class="eyebrow"><i></i>${live.length ? 'Live now' : 'Tournament'}</div>
@@ -489,16 +498,14 @@
   function viewStats() {
     const all = scorers();
     const top = all.filter(r => r.goals).sort((a, b) => b.goals - a.goals || a.player.localeCompare(b.player));
-    const cards = all.filter(r => r.yellow || r.red).sort((a, b) => (b.red * 3 + b.yellow) - (a.red * 3 + a.yellow));
-    const row = (r, i, val) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 && val === r.goals ? ic('crown') : i + 1}</div>
+    const ast = all.filter(r => r.assists).sort((a, b) => b.assists - a.assists || a.player.localeCompare(b.player));
+    const row = (r, i, val) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 ? ic('crown') : i + 1}</div>
       <div class="who"><b>${esc(r.player)}</b><span><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(team(r.team)?.name || '')}</span></div>
       <div class="v">${val}</div></div>`;
-    const ast = all.filter(r => r.assists).sort((a, b) => b.assists - a.assists || a.player.localeCompare(b.player));
-    const teamGoals = S.teams.map(t => ({ t, g: S.matches.reduce((n, m) => n + (m.home === t.id ? goals(m, 'home') : 0) + (m.away === t.id ? goals(m, 'away') : 0), 0) })).sort((a, b) => b.g - a.g).slice(0, 5);
-    return `<div class="section"><div class="section-head"><h2>${ic('ball')}Top scorers</h2></div><div class="card">${top.map((r, i) => row(r, i, r.goals)).join('') || '<div class="empty">No goals recorded yet</div>'}</div></div>
-      ${ast.length ? `<div class="section"><div class="section-head"><h2>${ic('arrow')}Top assists</h2></div><div class="card">${ast.map((r, i) => row(r, i, r.assists)).join('')}</div></div>` : ''}
-      <div class="section"><div class="section-head"><h2>${ic('flame')}Highest scoring teams</h2></div><div class="card">${teamGoals.map((x, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><a href="#/team/${x.t.id}" style="display:flex;gap:8px;align-items:center;font-weight:700"><span class="dot" style="background:${esc(x.t.color)}"></span>${esc(x.t.name)}</a></div><div class="v">${x.g}</div></div>`).join('') || '<div class="empty">No teams</div>'}</div></div>
-      ${cards.length ? `<div class="section"><div class="section-head"><h2>${ic('cardIcon')}Discipline</h2></div><div class="card">${cards.map((r, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><b>${esc(r.player)}</b><span>${esc(team(r.team)?.name || '')}</span></div><div class="v" style="font-size:14px">${r.yellow ? `<span class="card-y"></span> ${r.yellow}` : ''} ${r.red ? `<span class="card-r"></span> ${r.red}` : ''}</div></div>`).join('')}</div></div>` : ''}`;
+    const teamGoals = S.teams.map(t => ({ t, g: S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + (m.home === t.id ? goals(m, 'home') : 0) + (m.away === t.id ? goals(m, 'away') : 0), 0) })).filter(x => x.g).sort((a, b) => b.g - a.g).slice(0, 8);
+    return `<div class="section"><div class="section-head"><h2>${ic('flame')}Highest scoring teams</h2></div><div class="card">${teamGoals.map((x, i) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 ? ic('crown') : i + 1}</div><div class="who"><a href="#/team/${x.t.id}" style="display:flex;gap:8px;align-items:center;font-weight:700"><span class="dot" style="background:${esc(x.t.color)}"></span>${esc(x.t.name)}</a></div><div class="v">${x.g}</div></div>`).join('') || '<div class="empty">No goals yet</div>'}</div></div>
+      <div class="section"><div class="section-head"><h2>${ic('ball')}Top scorers</h2></div><div class="card">${top.map((r, i) => row(r, i, r.goals)).join('') || '<div class="empty">No goals recorded yet</div>'}</div></div>
+      <div class="section"><div class="section-head"><h2>${ic('arrow')}Top assists</h2></div><div class="card">${ast.map((r, i) => row(r, i, r.assists)).join('') || '<div class="empty">No assists recorded yet</div>'}</div></div>`;
   }
 
   function viewTeams() {
@@ -539,14 +546,17 @@
     // One line per scorer, minutes grouped: "Mehta 11', 14'"
     const scorerList = side => {
       const by = new Map();
-      evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).forEach(e => {
-        const k = e.player + (e.type === 'og' ? ' (OG)' : '');
-        if (!by.has(k)) by.set(k, []);
-        if (e.minute != null) by.get(k).push(e.minute + "'");
+      evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side).forEach(e => {
+        const og = e.type === 'og';
+        // own goal: the player is from the other team
+        const label = e.player ? shortName(e.player, og ? m[other(side)] : m[side]) : og ? 'Own goal' : 'Goal';
+        const k = label + (og && e.player ? '|og' : '');
+        if (!by.has(k)) by.set(k, { label, og: og && !!e.player, mins: [] });
+        if (e.minute != null) by.get(k).mins.push(e.minute + "'");
       });
-      return [...by].map(([n, mins]) => `<div><b>${esc(shortName(n.replace(' (OG)', '')))}${n.endsWith('(OG)') ? ' <small>OG</small>' : ''}</b>${mins.length ? ' ' + mins.join(', ') : ''}</div>`).join('');
+      return [...by.values()].map(x => `<div><b>${esc(x.label)}${x.og ? ' <small>OG</small>' : ''}</b>${x.mins.length ? ' ' + x.mins.join(', ') : ''}</div>`).join('');
     };
-    const hasScorers = evs.some(e => (e.type === 'goal' || e.type === 'og') && e.player);
+    const hasScorers = evs.some(e => e.type === 'goal' || e.type === 'og');
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
         <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${halfFor(m) ? ` · 2 × ${halfFor(m)} min` : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
@@ -560,12 +570,12 @@
         ${started && hasScorers ? `<div class="sc-list"><div class="scl home">${scorerList('home')}</div><span class="scl-ic">${ic('ball')}</span><div class="scl away">${scorerList('away')}</div></div>` : ''}
       </div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Match events</h2></div>
-        <div class="card"><div class="timeline">${evs.filter(e => KEY_EVENTS.includes(e.type) && (e.player || e.type !== 'goal')).map(e => {
-          const who = `<span class="pn2">${esc(e.player || '')}${e.assist ? `<small class="ast">Assist: ${esc(e.assist)}</small>` : ''}</span>`;
+        <div class="card"><div class="timeline">${evs.filter(e => KEY_EVENTS.includes(e.type)).map(e => {
+          const who = `<span class="pn2">${esc(e.player || (e.type === 'og' ? 'Own goal' : e.type === 'goal' ? 'Goal' : ''))}${e.assist ? `<small class="ast">Assist: ${esc(e.assist)}</small>` : ''}</span>`;
           return `<div class="ev">
-          <div class="l">${e.side === 'home' ? `${who}<span class="evi">${evIcon(e)}</span>` : ''}</div>
+          <div class="l">${e.side === 'home' ? `${who}<span class="evi">${e.type === 'og' && !e.player ? ic('ball') : evIcon(e)}</span>` : ''}</div>
           <div class="m">${e.minute != null ? e.minute + "'" : ''}</div>
-          <div class="r">${e.side === 'away' ? `<span class="evi">${evIcon(e)}</span>${who}` : ''}</div></div>`; }).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
+          <div class="r">${e.side === 'away' ? `<span class="evi">${e.type === 'og' && !e.player ? ic('ball') : evIcon(e)}</span>${who}` : ''}</div></div>`; }).join('') || `<div class="empty">${started ? 'No events recorded' : 'Match not started yet'}</div>`}</div></div></div>
       ${statsSection(m)}${lineupSection(m)}
       <div class="btn-row"><button class="btn wa" data-share="wa-match">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="match">${ic('share')}Share match</button></div>`;
   }
@@ -1063,10 +1073,11 @@
   function scorerGuide() {
     const on = k => orgAllows(k);
     if (!PLAYER_ACTS.some(on)) return on('possession') ? '\n\nTap the team that has the ball to track possession.' : '';
-    const lines = ['Tap a player = actions'];
+    const lines = [];
+    if (on('goal') || on('og')) lines.push("Goal = hold the team's GOAL button for 3 seconds");
+    if (TILE_ACTS.some(on)) lines.push('Tap a player = actions');
     const d = [on('shot_off') && 'shot', on('save') && 'keeper: save'].filter(Boolean).join(', ');
     if (d) lines.push('Double-tap = ' + d);
-    if (on('goal')) lines.push('Hold = goal');
     if (on('possession')) lines.push('Tap a team under "Who has the ball?" for possession');
     return '\n\n' + lines.join('\n');
   }
@@ -1312,19 +1323,22 @@
   // On the pad a scorer gets only the controls the organiser allows; the organiser gets everything.
   const padCan = (m, k) => (scorer && m.scorerId === scorer.id) ? orgAllows(k) : true;
   const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
+  const TILE_ACTS = ['shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red']; // goals go through the team GOAL button
   const dblAction = (m, gk) => gk ? (padCan(m, 'save') ? 'save' : null) : (padCan(m, 'shot_off') ? 'shot_off' : null);
   function viewPad(m) {
     const can = k => padCan(m, k);
-    const anyPlayer = PLAYER_ACTS.some(can);
+    const anyPlayer = TILE_ACTS.some(can);
+    const anyGoal = can('goal') || can('og');
     const next = { scheduled: ['1h', 'play', 'Kick off', 'green'], '1h': ['ht', 'pause', 'Half time', 'dark'], ht: ['2h', 'play', 'Start 2nd half', 'green'], '2h': ['ft', 'flag', 'Full time', 'dark'], ft: null }[m.status];
     const pp = possPct(m);
     const col = side => {
       const t = team(m[side]); const ps = padPlayers(m, side);
       const tile = p => `<button class="ptile ${p.gk ? 'gk' : ''} ${p.bench ? 'bench' : ''}" data-side="${side}" data-pid="${p.id}" data-name="${esc(p.name)}" data-gk="${p.gk ? 1 : ''}">
-          <span class="no" style="background:${esc(t?.color || '#888')}">${esc(p.number || '')}</span><span class="pn3">${esc(shortName(p.name) || p.name)}${p.gk ? '<i>GK</i>' : ''}</span></button>`;
+          <span class="no" style="background:${esc(t?.color || '#888')}">${esc(p.number || '')}</span><span class="pn3">${esc(shortName(p.name, m[side]) || p.name)}${p.gk ? '<i>GK</i>' : ''}</span></button>`;
       const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
       return `<div class="pcol">
         <div class="pcol-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
+        ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="--c:${esc(t?.color || '#0d6142')}" aria-label="Hold 3 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 3 s</small></span></button>` : ''}
         ${anyPlayer ? `${starters.map(tile).join('')}
         ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
         <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>` : ''}
@@ -1347,8 +1361,8 @@
         <div class="poss-lbl"><span>Who has the ball?</span><span data-poss>${pp ? `${pp.home}% – ${pp.away}%` : ''}</span></div>
         <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
       </div>` : ''}
-      ${anyPlayer ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
-      ${anyPlayer || can('corner') || can('offside') ? `${m.status === 'scheduled' ? `<div class="prekick">${ic('lock', 'sm')}<span>${can('clock') ? 'Tap <b>Kick off</b> to start recording. Players unlock when the match starts.' : 'Players unlock when the organiser kicks off the match.'}</span></div>` : ''}<div class="pcols ${m.status === 'scheduled' ? 'locked' : ''}" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
+      ${anyPlayer || anyGoal ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
+      ${anyPlayer || anyGoal || can('corner') || can('offside') ? `${m.status === 'scheduled' ? `<div class="prekick">${ic('lock', 'sm')}<span>${can('clock') ? 'Tap <b>Kick off</b> to start recording. Players unlock when the match starts.' : 'Players unlock when the organiser kicks off the match.'}</span></div>` : ''}<div class="pcols ${m.status === 'scheduled' ? 'locked' : ''}" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
       <div class="section" style="margin-top:18px"><div class="section-head"><h2>Recent</h2>${m.events.length > 6 ? `<span class="hint">${m.events.length} total</span>` : ''}</div>
         <div class="card">${recent.map(e => `<div class="ev-item"><span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
           <div class="grow"><b>${esc(EV_LABEL[e.type])}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(shortName(e.assist))})</span>` : ''}<div class="sm">${e.minute != null ? e.minute + "'" : ''}</div></div>
@@ -1357,12 +1371,14 @@
   }
 
   function gestureHelp(m) {
-    const can = k => padCan(m, k), out = [['Tap', 'all actions']];
+    const can = k => padCan(m, k), out = [];
+    if (can('goal') || can('og')) out.push(['Hold GOAL 3 s', 'goal for that team']);
+    if (TILE_ACTS.some(can)) out.push(['Tap a player', 'actions']);
     const d = [can('shot_off') && 'shot', can('save') && 'keeper: save'].filter(Boolean).join(' · ');
     if (d) out.push(['Double-tap', d]);
-    if (can('goal')) out.push(['Hold', 'goal']);
     return out;
   }
+
 
   // Undo toast with an action button
   let undoT;
@@ -1384,19 +1400,44 @@
     return out.eventId;
   }
 
-  async function goalFlow(mid, tile) {
-    const side = tile.dataset.side;
-    const eventId = await record(mid, side, 'goal', tile);
-    if (!eventId) return;
+  // GOAL for a team: who scored? (or own goal → which opponent?) → who assisted?
+  const who = (name, pid) => ({ dataset: { name: name || '', pid: pid || '' } });
+  function playerGrid(m, side, attr, exclude) {
+    const ps = padPlayers(m, side).filter(p => p.id !== exclude);
+    const col = team(m[side])?.color || '#888';
+    return `<div class="assist-grid">${ps.filter(p => !p.bench).concat(ps.filter(p => p.bench)).map(p => `<button class="btn sec" ${attr}="${p.id}" data-pname="${esc(p.name)}"><span class="no sm" style="background:${esc(col)}">${esc(p.number || '')}</span>${esc(shortName(p.name, m[side]))}</button>`).join('')}</div>`;
+  }
+  function goalPicker(mid, side) {
+    const m = S.matches.find(x => x.id === mid), opp = other(side);
+    const tName = team(m[side])?.name || m[side + 'Label'] || 'Team';
+    openModal(`<h3>Goal — ${esc(tName)}</h3>
+      ${padCan(m, 'goal') ? `<div class="hint" style="margin:-8px 0 10px">Who scored?</div>${playerGrid(m, side, 'data-scorer')}
+        <button class="btn ghost" data-scorer="" data-pname="" style="width:100%;margin-top:8px">Not sure who scored</button>` : ''}
+      ${padCan(m, 'og') ? `<button class="btn dark" id="og-btn" style="width:100%;margin-top:10px">Own goal by ${esc(team(m[opp])?.name || 'the other team')}</button>` : ''}
+      <div class="actions"><button class="btn ghost" data-close style="flex:1">Cancel — no goal</button></div>`);
+    document.querySelectorAll('[data-scorer]').forEach(b => b.onclick = async () => {
+      closeModal();
+      const eventId = await record(mid, side, 'goal', who(b.dataset.pname, b.dataset.scorer));
+      if (eventId) assistPicker(mid, side, eventId, b.dataset.scorer, b.dataset.pname);
+    });
+    const og = document.getElementById('og-btn');
+    if (og) og.onclick = () => {
+      openModal(`<h3>Own goal</h3><div class="hint" style="margin:-8px 0 10px">Which ${esc(team(m[opp])?.name || 'opponent')} player put it in their own net? The goal counts for ${esc(tName)}.</div>
+        ${playerGrid(m, opp, 'data-ogby')}
+        <button class="btn ghost" data-ogby="" data-pname="" style="width:100%;margin-top:8px">Not sure who</button>
+        <div class="actions"><button class="btn ghost" data-close style="flex:1">Cancel — no goal</button></div>`);
+      document.querySelectorAll('[data-ogby]').forEach(b => b.onclick = () => { closeModal(); record(mid, side, 'og', who(b.dataset.pname, b.dataset.ogby)); });
+    };
+  }
+  function assistPicker(mid, side, eventId, scorerPid, scorerName) {
     const m = S.matches.find(x => x.id === mid);
-    const mates = padPlayers(m, side).filter(p => p.id !== tile.dataset.pid);
-    if (!mates.length || !padCan(m, 'assist')) return;
-    openModal(`<h3>Goal${tile.dataset.name ? ' — ' + esc(shortName(tile.dataset.name)) : ''}</h3><div class="hint" style="margin:-8px 0 12px">Who assisted?</div>
-      <div class="assist-grid">${mates.filter(p => !p.bench).concat(mates.filter(p => p.bench)).map(p => `<button class="btn sec" data-ast="${p.id}" data-astname="${esc(p.name)}"><span class="no sm" style="background:${esc(team(m[side])?.color || '#888')}">${esc(p.number || '')}</span>${esc(shortName(p.name))}</button>`).join('')}</div>
+    if (!padCan(m, 'assist') || !padPlayers(m, side).filter(p => p.id !== scorerPid).length) return;
+    openModal(`<h3>Goal${scorerName ? ' — ' + esc(shortName(scorerName, m[side])) : ''}</h3><div class="hint" style="margin:-8px 0 12px">Who assisted?</div>
+      ${playerGrid(m, side, 'data-ast', scorerPid)}
       <div class="actions"><button class="btn dark" data-close style="flex:1">No assist</button></div>`);
     document.querySelectorAll('[data-ast]').forEach(b => b.onclick = async () => {
       closeModal();
-      if (await padApi('setAssist', { id: mid, eventId, assist: b.dataset.astname, assistId: b.dataset.ast })) toast('Assist · ' + shortName(b.dataset.astname));
+      if (await padApi('setAssist', { id: mid, eventId, assist: b.dataset.pname, assistId: b.dataset.ast })) toast('Assist · ' + shortName(b.dataset.pname, m[side]));
     });
   }
 
@@ -1404,13 +1445,13 @@
     const gk = !!tile.dataset.gk, side = tile.dataset.side;
     const m = S.matches.find(x => x.id === mid);
     const acts = [
-      ['goal', 'ball', 'Goal', 'green'], ['shot_off', 'miss', 'Shot (missed)'], ['shot_on', 'target', 'Shot on target'],
+      ['shot_off', 'miss', 'Shot (missed)'], ['shot_on', 'target', 'Shot on target'],
       ['save', 'shield', 'Save', gk ? 'hl' : ''], ['interception', 'swap', 'Interception'], ['tackle', 'boot', 'Tackle'],
-      ['foul', 'whistle', 'Foul'], ['yellow', null, 'Yellow card'], ['red', null, 'Red card'], ['og', 'ball', 'Own goal'],
+      ['foul', 'whistle', 'Foul'], ['yellow', null, 'Yellow card'], ['red', null, 'Red card'],
     ];
-    if (gk) acts.unshift(acts.splice(3, 1)[0]);
+    if (gk) acts.unshift(acts.splice(2, 1)[0]);
     const shown = acts.filter(([t]) => padCan(m, t));
-    if (!shown.length) return;
+    if (!shown.length) { if (padCan(m, 'goal')) toast('To record a goal, hold the GOAL button for 3 seconds'); return; }
     openModal(`<div class="sheet-head"><span class="no" style="background:${esc(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
         <div><h3 style="margin:0">${esc(tile.dataset.name || 'Other player')}</h3><div class="hint">${esc(team(m[side])?.name || '')}</div></div></div>
       <div class="act-grid">${shown.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
@@ -1418,8 +1459,6 @@
     document.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
       const t = b.dataset.act;
       closeModal();
-      if (t === 'goal') return goalFlow(mid, tile);
-      if (t === 'og') return record(mid, other(side), 'og', tile); // own goal counts for the other team
       record(mid, side, t, tile);
     });
   }
@@ -1461,7 +1500,27 @@
     document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { if (notStarted()) return; const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
     document.querySelectorAll('[data-undo-ev]').forEach(b => b.onclick = () => padApi('removeEvent', { id, eventId: b.dataset.undoEv }).then(o => o && toast('Deleted')));
 
-    // Gestures on player tiles: tap = action sheet, double-tap = shot (keeper: save), hold = goal
+    // GOAL: hold the team's GOAL button for 3 seconds (a quick tap does nothing, so no accidental goals)
+    document.querySelectorAll('[data-goalhold]').forEach(btn => {
+      let timer = null, started = 0;
+      const stop = (showHint) => {
+        if (!timer) return;
+        clearTimeout(timer); timer = null; btn.classList.remove('holding');
+        if (showHint && Date.now() - started > 120) toast('Keep holding GOAL for 3 seconds');
+      };
+      btn.addEventListener('contextmenu', e => e.preventDefault());
+      btn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        if (notStarted()) return;
+        started = Date.now(); btn.classList.add('holding'); buzz(10);
+        timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); }, 3000);
+      });
+      btn.addEventListener('pointerup', () => stop(true));
+      btn.addEventListener('pointerleave', () => stop(false));
+      btn.addEventListener('pointercancel', () => stop(false));
+    });
+
+    // Gestures on player tiles: tap = action sheet, double-tap = shot (keeper: save)
     const pad = document.getElementById('pcols');
     let press = null, last = { key: null, t: 0 }, tapTimer = null;
     const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('pressed'); } press = null; };
@@ -1471,12 +1530,7 @@
       if (notStarted()) return;
       clear();
       tile.classList.add('pressed');
-      press = { tile, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => {
-        if (!press) return;
-        press.long = true; tile.classList.remove('pressed'); tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 500);
-        clearTimeout(tapTimer); last = { key: null, t: 0 };
-        if (padCan(m, 'goal')) goalFlow(id, tile); else actionSheet(id, tile);
-      }, 550) };
+      press = { tile, x: e.clientX, y: e.clientY, long: false, timer: null };
     });
     pad.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); });
     pad.addEventListener('pointercancel', clear);
@@ -1531,7 +1585,7 @@
     on('[data-card]', el => { const [id, s] = el.dataset.card.split('|'); eventForm(id, s, 'card'); });
     on('[data-rmev]', el => { const [id, eventId] = el.dataset.rmev.split('|'); api('removeEvent', { id, eventId }); });
     on('[data-status]', el => { const [id, status] = el.dataset.status.split('|'); api('setStatus', { id, status }).then(() => toast(status === 'ft' ? 'Full time' : 'Updated')); });
-    on('[data-undo]', el => { if (confirm('Move this match back to "scheduled"? Goals stay.')) api('setStatus', { id: el.dataset.undo, status: 'scheduled' }); });
+    on('[data-undo]', el => { if (confirm('Reset this match to "not started"? All its goals, cards and stats are deleted everywhere (tables, top scorers, stats).')) api('setStatus', { id: el.dataset.undo, status: 'scheduled' }); });
     on('[data-quick]', el => {
       const m = S.matches.find(x => x.id === el.dataset.quick);
       openModal(`<h3>Set score</h3><form id="qs" class="stack"><div class="grid2">
