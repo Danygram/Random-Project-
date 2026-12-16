@@ -26,6 +26,23 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 - **Settings:** name, venue, dates, **group-stage and knockout half lengths** (plus a per-match override in Fixtures › Edit, e.g. a longer final), points, announcement, backup / restore / reset
 - **Manual timings:** generate fixtures with no kickoff times, then type each match's time and pitch straight into the fixtures list
 
+## Scoring modes
+| Mode | Scorer gets |
+|---|---|
+| **Professional** | The full pad: clock, goals, assists, shots, saves, possession, fouls, cards, corners, offsides (fine-tune in Settings › Scorer settings) |
+| **Lite** | Match clock, goals (incl. own goals), who scored, who assisted |
+
+The default is set in **Settings › Scorer settings**; override it per match when giving it to a scorer (lobby "Give a match" + mode, or Live control › Scorer).
+
+## Public match stats switch
+Live control › **Stats public / Stats hidden** on each match (before, during or after). Hidden → the public match page says "Match stats for this match are not available"; goals, scorers and assists still show.
+
+## Offsides rule
+Settings › Format & rules › **Offsides: On / Off**. Off removes the Offside buttons from every score pad (organiser and scorers), the server refuses offside entries, and offsides leave the match stats.
+
+## Offline scoring
+If a scorer loses signal, every tap is saved on the phone, shown immediately, and sent in order when signal returns, with the real time it happened (minutes, clock, possession stay correct). Event ids are made on the phone, so a resend never duplicates. The app also reopens with no signal (service worker + last saved copy of the tournament). Anything no longer allowed by the time it's sent (e.g. match taken back) is dropped with a message.
+
 ## Sideline scoring (Score pad)
 One volunteer per ground enters every action live from their phone.
 

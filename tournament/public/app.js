@@ -76,6 +76,8 @@
     if (!st || !st.tournament) return;
     if (S && (st.updatedAt || 0) <= (S.updatedAt || 0)) return; // ignore old or duplicate copies
     S = st;
+    try { if (!st.__local) localStorage.setItem('tl_last_state', JSON.stringify(st)); } catch {} // for opening with no signal
+    if (typeof outbox !== 'undefined' && outbox.length) outbox.forEach(it => applyLocal(it.type, it.payload, it.at)); // keep unsent taps visible
     if (token && route().name === 'admin') loadScorersSoon(); // new lobby joiners appear without a reload
     if (scorer) { noticeAssignments(); if (route().name === 'score') checkScorer(true); }
     document.title = S.tournament.name + ' — Live';
@@ -83,7 +85,9 @@
     scheduleRender();
   }
   async function fetchState(query = '') {
-    try { const res = await fetch('/api/state' + query); if (res.ok) applyState(await res.json()); } catch {}
+    try { const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) return applyState(await res.json()); } catch {}
+    // no signal: use the last copy this phone saw (newer than anything the offline cache may hold)
+    if (!S) { try { const st = JSON.parse(localStorage.getItem('tl_last_state') || 'null'); if (st) applyState({ ...st, __local: true }); } catch {} }
   }
   const fresh = () => fetchState('?fresh=' + Date.now());
   const conn = online => document.getElementById('conn').classList.toggle('hidden', online);
@@ -207,6 +211,10 @@
     'Possession only': ['possession'],
   };
   const orgAllows = k => { const c = S.tournament.scorerControls; return !c || !!c[k]; };
+  const LITE = ['clock', 'goal', 'og', 'assist'];
+  const modeOf = m => (m && m.scoringMode) || S.tournament.scoringMode || 'pro';
+  const modeName = mode => (mode === 'lite' ? 'Lite' : 'Professional');
+  const allowsFor = (m, k) => (k === 'offside' && S.tournament.offsides === false) ? false : (modeOf(m) === 'lite' ? LITE.includes(k) : orgAllows(k));
   const controlsOn = () => ALL_CONTROLS.filter(orgAllows);
   const halfFor = m => m.halfMinutes || (m.stage === 'knockout' && S.tournament.koHalfMinutes) || S.tournament.halfMinutes || 0;
   const other = side => (side === 'home' ? 'away' : 'home');
@@ -315,9 +323,10 @@
   // Stats are optional. A started/finished match without them shows a clear "not available" note.
   function statsSection(m) {
     if (m.status === 'scheduled') return '';
+    if (m.showStats === false) return `<div class="section"><div class="section-head"><h2>Match stats</h2></div><div class="card pad"><div class="st-empty">${ic('chart')}<div><b>Match stats for this match are not available</b><span>Goals, scorers and assists are shown above.</span></div></div></div></div>`;
     const st = mergedStats(m);
     const hc = team(m.home)?.color || '#1e88e5', ac = team(m.away)?.color || '#e53935';
-    const rows = STATS.filter(([k]) => (st.home[k] != null || st.away[k] != null) && ((+st.home[k] || 0) + (+st.away[k] || 0) > 0 || m.stats?.home?.[k] != null)).map(([k, l, u = '']) => {
+    const rows = STATS.filter(([k]) => !(k === 'offsides' && S.tournament.offsides === false)).filter(([k]) => (st.home[k] != null || st.away[k] != null) && ((+st.home[k] || 0) + (+st.away[k] || 0) > 0 || m.stats?.home?.[k] != null)).map(([k, l, u = '']) => {
       const h = +st.home[k] || 0, a = +st.away[k] || 0, tot = h + a || 1;
       return `<div class="st-row"><div class="st-top"><b>${h}${u}</b><span>${l}</span><b>${a}${u}</b></div>
         <div class="st-bar"><i style="width:${h / tot * 100}%;background:${esc(hc)}"></i><i style="width:${a / tot * 100}%;background:${esc(ac)}"></i></div></div>`;
@@ -640,6 +649,8 @@
     document.body.classList.remove('modal-open');
     if (pendingRender) { pendingRender = false; scheduleRender(); }
   }
+  // Tapping a number box selects what's in it, so typing replaces the 0 instead of making "20"
+  document.addEventListener('focusin', e => { const t = e.target; if (t.matches && t.matches('input[type=number]')) setTimeout(() => { try { if (document.activeElement === t) t.select(); } catch {} }, 0); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('modal').classList.contains('hidden')) closeModal(); });
   let toastT;
   function toast(msg) {
@@ -713,7 +724,7 @@
       </div>`;
     const tool = (attr, icon, label, extra = '') => `<button class="btn sm ghost" ${attr}>${ic(icon)}<span>${label}</span>${extra}</button>`;
     return `<div class="ctl ${isLive(m) ? 'live' : ''}">
-      <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span><span>${ic('pad')}${scorerName(m.scorerId) ? esc(scorerName(m.scorerId)) : 'No scorer'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
+      <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span><span class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))}</span><span>${ic('pad')}${scorerName(m.scorerId) ? esc(scorerName(m.scorerId)) : 'No scorer'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
       ${row('home')}${row('away')}
       ${m.status === 'scheduled' ? `<div class="hint kick-hint">${ic('play', 'sm')}Kick off to start recording goals and cards</div>` : ''}
       ${evs ? `<div class="evs">${evs}</div>` : ''}
@@ -722,6 +733,7 @@
         <a class="btn sm sec pad-link" href="#/score/${m.id}">${ic('pad')}<span>Score pad</span></a>
         ${tool(`data-quick="${m.id}"`, 'edit', 'Score')}
         ${tool(`data-assign="${m.id}"`, 'user', 'Scorer')}
+        ${tool(`data-showstats="${m.id}" data-on="${m.showStats === false ? '' : '1'}"`, m.showStats === false ? 'lock' : 'eye', m.showStats === false ? 'Stats hidden' : 'Stats public')}
         ${tool(`data-events="${m.id}"`, 'list', 'Events', m.events.length ? `<i class="cnt">${m.events.length}</i>` : '')}
         ${tool(`data-ref="${m.id}"`, 'whistle', 'Referee')}
         ${tool(`data-lineup="${m.id}"`, 'shirt', 'Lineups', m.lineups && (m.lineups.home || m.lineups.away) ? ic('check', 'ok') : '')}
@@ -815,10 +827,14 @@
     const on = new Set(controlsOn());
     const preset = Object.entries(PRESETS).find(([, l]) => l.length === on.size && l.every(k => on.has(k)))?.[0];
     return `<form id="scorerctl" class="card pad stack" style="margin-top:16px">
-      <div><b>Scorer settings</b><div class="hint" style="margin-top:4px">Choose what every sideline scorer can enter. Turned-off controls disappear from their score pad. You (organiser) always have everything.</div></div>
+      <div><b>Scorer settings</b><div class="hint" style="margin-top:4px">The default for every match. You can change it for any single match when you give it to a scorer. You (organiser) always have everything.</div></div>
+      <div><div class="sm-label">Default scoring mode</div>
+        <div class="mode-pick">${['pro', 'lite'].map(md => `<button type="button" class="mode-opt ${(S.tournament.scoringMode || 'pro') === md ? 'on' : ''}" data-defmode="${md}">
+          <b>${modeName(md)}</b><span>${md === 'lite' ? 'Match clock, goals, who scored, who assisted' : 'Everything you switch on below: shots, saves, possession, cards…'}</span></button>`).join('')}</div></div>
+      <div class="sm-label" style="margin-top:6px">Professional includes</div>
       <div class="preset-row">${Object.keys(PRESETS).map(n => `<button type="button" class="chip-btn ${preset === n ? 'on' : ''}" data-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>
       ${CONTROL_GROUPS.map(([g, list]) => `<div class="ctl-group"><div class="sm-label">${g}</div><div class="ctl-grid">${list.map(([k, l, d]) => `
-        <label class="toggle"><input type="checkbox" name="${k}" ${on.has(k) ? 'checked' : ''}><span class="sw"></span><span class="tl">${l}${d ? `<small>${d}</small>` : ''}</span></label>`).join('')}</div></div>`).join('')}
+        <label class="toggle ${k === 'offside' && S.tournament.offsides === false ? 'ruled-off' : ''}"><input type="checkbox" name="${k}" ${on.has(k) ? 'checked' : ''} ${k === 'offside' && S.tournament.offsides === false ? 'disabled' : ''}><span class="sw"></span><span class="tl">${l}${k === 'offside' && S.tournament.offsides === false ? '<small>Off for this tournament (Settings → Format & rules)</small>' : d ? `<small>${d}</small>` : ''}</span></label>`).join('')}</div></div>`).join('')}
       <div class="hint" id="ctl-count">${on.size} of ${ALL_CONTROLS.length} controls on${preset ? ` · ${esc(preset)}` : ' · Custom'}</div>
       <button class="btn green">${ic('check')}Save scorer settings</button></form>`;
   }
@@ -840,6 +856,7 @@
         <div class="grid3">
           <label class="f">Format<select class="in" name="playersPerSide">${[5, 6, 7, 8, 9, 10, 11].map(n => `<option value="${n}" ${pps() === n ? 'selected' : ''}>${n}s (${formatLabel(n)})</option>`).join('')}</select></label>
           <label class="f">Max squad size<input class="in" type="number" min="0" name="squadMax" value="${T.squadMax || 0}" title="0 = no limit"></label>
+          <label class="f">Offsides<select class="in" name="offsides"><option value="true" ${S.tournament.offsides !== false ? 'selected' : ''}>On</option><option value="false" ${S.tournament.offsides === false ? 'selected' : ''}>Off (no offsides)</option></select></label>
           <label class="f">Substitutions<select class="in" name="rollingSubs"><option value="true" ${T.rollingSubs !== false ? 'selected' : ''}>Rolling (unlimited)</option><option value="false" ${T.rollingSubs === false ? 'selected' : ''}>Limited</option></select></label>
         </div>
         <b style="margin-top:8px">Referees</b>
@@ -1038,7 +1055,7 @@
     const ph = (side, k) => au[side][k] != null ? `placeholder="${au[side][k]} auto"` : '';
     openModal(`<h3>Match stats</h3><div class="hint" style="margin:-8px 0 12px">Grey numbers come from live scoring automatically. Type a number to override it, or clear it to go back to automatic. Leave blank anything you didn't track.</div>
       <form id="stf"><table class="st-edit"><thead><tr><th>${nameFor(m, 'home')}</th><th></th><th>${nameFor(m, 'away')}</th></tr></thead><tbody>
-      ${STATS.map(([k, l, u]) => `<tr><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="h_${k}" value="${st.home[k] ?? ''}" ${ph('home', k)}></td><td>${l}${u ? ' (' + u + ')' : ''}</td><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="a_${k}" value="${st.away[k] ?? ''}" ${ph('away', k)}></td></tr>`).join('')}
+      ${STATS.filter(([k]) => !(k === 'offsides' && S.tournament.offsides === false)).map(([k, l, u]) => `<tr><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="h_${k}" value="${st.home[k] ?? ''}" ${ph('home', k)}></td><td>${l}${u ? ' (' + u + ')' : ''}</td><td><input class="in" type="number" min="0" ${k === 'possession' ? 'max="100"' : ''} name="a_${k}" value="${st.away[k] ?? ''}" ${ph('away', k)}></td></tr>`).join('')}
       </tbody></table>
       <div class="actions">${m.stats ? '<button type="button" class="btn ghost" id="st-clear" style="margin-right:auto">Clear</button>' : ''}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save stats</button></div></form>`);
     const f = document.getElementById('stf');
@@ -1071,7 +1088,7 @@
   const needsAttention = () => (adminScorers || []).filter(sc => !sc.blocked && (sc.newDevice || (online(sc) && !activeFor(sc.id).length))).length;
   const lobbyMsg = () => `Hi! You're helping score *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Type your name and phone number\n3. Wait in the lobby. I'll give you a match.${scorerGuide()}`;
   function scorerGuide() {
-    const on = k => orgAllows(k);
+    const on = k => allowsFor(null, k);
     if (!PLAYER_ACTS.some(on)) return on('possession') ? '\n\nTap the team that has the ball to track possession.' : '';
     const lines = [];
     if (on('goal') || on('og')) lines.push("Goal = hold the team's GOAL button for 2 seconds");
@@ -1102,7 +1119,7 @@
         <div class="hint">Volunteers open the scorer link, type their <b>name and phone number</b> and wait here. Give each one a match when it's time — they can only score what you give them, and you can take it back any time.</div>
         <div class="link-box"><span>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</span><button class="btn sec sm" id="copy-sclink">${ic('copy')}Copy</button>
           <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(lobbyMsg())}">${ic('chat')}Share</a></div>
-        <div class="ctl-summary">${ic('sliders', 'sm')}<span>Scorers can enter: <b>${controlsOn().length === ALL_CONTROLS.length ? 'everything' : controlsOn().length ? controlsOn().length + ' of ' + ALL_CONTROLS.length + ' controls' : 'nothing (view only)'}</b></span><button type="button" class="btn ghost sm" id="to-scset">Change</button></div></div>
+        <div class="ctl-summary">${ic('sliders', 'sm')}<span>Default scoring: <b>${modeName(S.tournament.scoringMode)}</b>${(S.tournament.scoringMode || 'pro') === 'pro' ? ` · ${controlsOn().length === ALL_CONTROLS.length ? 'everything' : controlsOn().length + ' of ' + ALL_CONTROLS.length + ' controls'}` : ' · clock, goals, assists'}</span><button type="button" class="btn ghost sm" id="to-scset">Change</button></div></div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>In the lobby (${list.filter(x => !x.blocked).length})</h2>
         ${list.length ? `<button class="btn ghost sm" id="kick-all">${ic('logout')}Log out all</button>` : ''}</div>
       ${list.map(sc => `<div class="card scorer-card ${sc.blocked ? 'blocked' : ''} ${sc.newDevice && !sc.blocked ? 'attn' : ''}">
@@ -1110,8 +1127,9 @@
             <div class="sm">${esc(sc.phone || '')} · ${seenLabel(sc)}</div></div>${badge(sc)}</div>
         ${sc.phone ? `<div class="sc-actions contact"><a class="btn sec sm" href="tel:${esc(sc.phone)}">${ic('phone')}Call</a><a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/${esc(sc.phone.replace(/\D/g, ''))}">${ic('chat')}WhatsApp</a></div>` : ''}
         ${sc.newDevice && !sc.blocked ? `<div class="attn-box">${ic('alert', 'sm')}<span>${esc(sc.name.split(' ')[0])} joined again (new phone, or after being logged out). They can't score until you allow it.</span><button class="btn green sm" data-allow="${sc.id}">${ic('check')}Allow</button></div>` : ''}
-        ${activeFor(sc.id).length ? `<div class="sc-matches">${activeFor(sc.id).map(m => `<span class="${isLive(m) ? 'live' : ''}">${isLive(m) ? '<i class="live-badge">LIVE</i>' : ''}${m.kickoff ? fmtTime(m.kickoff) + ' · ' : ''}${nameFor(m, 'home')} v ${nameFor(m, 'away')}${m.pitch ? ' · ' + esc(m.pitch) : ''}<button data-unassign="${m.id}" aria-label="Take this match back">${ic('x')}</button></span>`).join('')}</div>` : ''}
-        ${!sc.blocked ? `<div class="sc-assign"><select class="in" data-give="${sc.id}">${giveOpts(sc)}</select></div>` : ''}
+        ${activeFor(sc.id).length ? `<div class="sc-matches">${activeFor(sc.id).map(m => `<span class="${isLive(m) ? 'live' : ''}">${isLive(m) ? '<i class="live-badge">LIVE</i>' : ''}${m.kickoff ? fmtTime(m.kickoff) + ' · ' : ''}${nameFor(m, 'home')} v ${nameFor(m, 'away')}${m.pitch ? ' · ' + esc(m.pitch) : ''}<i class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))}</i><button data-unassign="${m.id}" aria-label="Take this match back">${ic('x')}</button></span>`).join('')}</div>` : ''}
+        ${!sc.blocked ? `<div class="sc-assign give-row"><select class="in" data-give="${sc.id}">${giveOpts(sc)}</select>
+          <select class="in give-mode" data-givemode="${sc.id}" aria-label="Scoring mode"><option value="">${modeName(S.tournament.scoringMode)} (default)</option><option value="pro">Professional</option><option value="lite">Lite</option></select></div>` : ''}
         <div class="sc-actions">
           <button class="btn sec sm" data-rename="${sc.id}">${ic('edit')}Rename</button>
           <button class="btn dark sm" data-kick="${sc.id}" ${sc.blocked ? 'disabled' : ''}>${ic('logout')}Kick out</button>
@@ -1150,10 +1168,11 @@
     $app.querySelectorAll('[data-unassign]').forEach(b => b.onclick = () => { if (confirm('Take this match back? The scorer stops being able to score it straight away.')) act('assignScorer', { id: b.dataset.unassign, scorerId: '' }, 'Match taken back'); });
     $app.querySelectorAll('[data-give]').forEach(sel => sel.onchange = () => {
       const v = sel.value, sc = find(sel.dataset.give); if (!v) return;
-      if (v.startsWith('pitch:')) return act('assignScorerPitch', { pitch: v.slice(6), scorerId: sc.id }, `${sc.name} has every match on ${v.slice(6)}`);
+      const mode = $app.querySelector(`[data-givemode="${sc.id}"]`)?.value || null;
+      if (v.startsWith('pitch:')) return act('assignScorerPitch', { pitch: v.slice(6), scorerId: sc.id, mode }, `${sc.name} has every match on ${v.slice(6)}`);
       const m = S.matches.find(x => x.id === v);
       if (m.scorerId && m.scorerId !== sc.id && !confirm(`${scorerName(m.scorerId)} has this match. Give it to ${sc.name} instead?`)) { sel.value = ''; return; }
-      act('assignScorer', { id: v, scorerId: sc.id }, `Match given to ${sc.name}`);
+      act('assignScorer', { id: v, scorerId: sc.id, mode }, `Match given to ${sc.name} · ${modeName(mode || S.tournament.scoringMode)} scoring`);
     });
   }
 
@@ -1162,11 +1181,18 @@
     const list = (adminScorers || []).filter(sc => !sc.blocked).sort((a, b) => online(b) - online(a));
     openModal(`<h3>Sideline scorer</h3><div class="hint" style="margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
       ${list.length ? `<form id="asf" class="ref-list">${list.map(sc => `<label><input type="radio" name="sc" value="${sc.id}" ${m.scorerId === sc.id ? 'checked' : ''}><span class="presence ${online(sc) ? 'on' : ''}"></span> ${esc(sc.name)} <span class="opt">${seenLabel(sc)}${activeFor(sc.id).filter(x => x.id !== m.id).length ? ' · has another match' : ''}${sc.newDevice ? ' · needs Allow' : ''}</span></label>`).join('')}
-        <label><input type="radio" name="sc" value="" ${!m.scorerId ? 'checked' : ''}> No scorer</label></form>`
+        <label><input type="radio" name="sc" value="" ${!m.scorerId ? 'checked' : ''}> No scorer</label></form>
+        <div class="sm-label" style="margin-top:12px">Scoring mode for this match</div>
+        <div class="seg" id="as-mode">${[['', `Default (${modeName(S.tournament.scoringMode)})`], ['pro', 'Professional'], ['lite', 'Lite']].map(([v, l]) => `<button type="button" data-m="${v}" class="${(m.scoringMode || '') === v ? 'active' : ''}">${l}</button>`).join('')}</div>`
         : `<div class="hint">Nobody in the scorer lobby yet. Share the scorer link from the Scorers tab.</div>`}
       <div class="actions"><button class="btn ghost" data-close>Cancel</button>${list.length ? `<button class="btn green" id="as-save">Save</button>` : `<button class="btn green" id="as-go">Go to Scorers</button>`}</div>`);
     const sv = document.getElementById('as-save');
-    if (sv) sv.onclick = async () => { const v = document.querySelector('#asf [name=sc]:checked')?.value || ''; await api('assignScorer', { id: mid, scorerId: v }); await loadScorers(); closeModal(); toast('Scorer saved'); };
+    document.querySelectorAll('#as-mode [data-m]').forEach(b => b.onclick = () => document.querySelectorAll('#as-mode [data-m]').forEach(x => x.classList.toggle('active', x === b)));
+    if (sv) sv.onclick = async () => {
+      const v = document.querySelector('#asf [name=sc]:checked')?.value || '';
+      const mode = document.querySelector('#as-mode .active')?.dataset.m || null;
+      await api('assignScorer', { id: mid, scorerId: v, mode }); await loadScorers(); closeModal(); toast('Scorer saved');
+    };
     const go = document.getElementById('as-go');
     if (go) go.onclick = () => { closeModal(); adminTab = 'scorers'; render(); };
   }
@@ -1196,19 +1222,98 @@
   let scorer = JSON.parse(localStorage.getItem('tl_scorer') || 'null'); // { token, id, name, newDevice }
   if (scorer && !scorer.token) scorer = null;
   const canScore = m => !!m && ((scorer && m.scorerId === scorer.id) || !!token);
-  async function padApi(type, payload) {
+  // ---- Offline scoring ------------------------------------------------------------
+  // Every pad action goes through here. If there's no signal it is saved on the phone
+  // (localStorage), shown straight away, and sent in order — with the real time it happened —
+  // when the signal returns. Event ids are made on the phone, so a resend is never duplicated.
+  let outbox = JSON.parse(localStorage.getItem('tl_outbox') || '[]');
+  let flushing = false;
+  const saveOutbox = () => localStorage.setItem('tl_outbox', JSON.stringify(outbox));
+  const cid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).slice(0, 16);
+  const withAgo = (type, payload, at) => {
+    const ago = Math.max(0, Date.now() - at);
+    if (type === 'addEvent') return { ...payload, event: { ...payload.event, ago } };
+    if (type === 'setStatus' || type === 'setPossession') return { ...payload, ago };
+    return payload;
+  };
+  async function send(type, payload) {
     const m = S.matches.find(x => x.id === payload.id);
     const useScorer = scorer && m && m.scorerId === scorer.id;
-    const res = await fetch(useScorer ? '/api/scorer/action' : '/api/action', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', [useScorer ? 'x-scorer-token' : 'x-admin-token']: useScorer ? scorer.token : token },
-      body: JSON.stringify({ type, ...payload }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (res.status === 401 && useScorer) { kickedOut(out.error); }
+    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const res = await fetch(useScorer ? '/api/scorer/action' : '/api/action', {
+        method: 'POST', signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json', [useScorer ? 'x-scorer-token' : 'x-admin-token']: useScorer ? scorer.token : token },
+        body: JSON.stringify({ type, ...payload }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (res.status >= 500 && !out.error) return { offline: true };
+      return { res, out, useScorer };
+    } catch { return { offline: true }; } // no signal / timed out
+    finally { clearTimeout(timer); }
+  }
+  function handleFail(res, out, useScorer) {
+    if (res.status === 401 && useScorer) { kickedOut(out.error); return; }
     if (res.status === 403 && useScorer && /allow this phone/.test(out.error || '')) { scorer.newDevice = true; saveScorer(); render(); }
-    if (!res.ok) { if (res.status !== 401) toast(out.error || 'Could not save'); return null; } // failures are shown, never thrown
+    if (res.status !== 401) toast(out.error || 'Could not save');
+  }
+  // Show a queued action on this phone before the server has it.
+  function applyLocal(type, p, at) {
+    const m = S && S.matches.find(x => x.id === p.id); if (!m) return;
+    if (type === 'addEvent') { if (!m.events.some(e => e.id === p.event.id)) m.events.push({ ...p.event, by: 'offline', at }); }
+    else if (type === 'removeEvent') m.events = m.events.filter(e => e.id !== p.eventId);
+    else if (type === 'setAssist') { const e = m.events.find(x => x.id === p.eventId); if (e) { e.assist = p.assist; e.assistId = p.assistId; } }
+    else if (type === 'setStatus') {
+      if (m.status === p.status) return;
+      m.status = p.status;
+      if (p.status === '1h') { m.clockStart = at; m.clockOffset = 0; }
+      else if (p.status === '2h') { m.clockStart = at; m.clockOffset = halfFor(m); }
+      else m.clockStart = null;
+      if (m.poss) { m.poss.side = null; m.poss.since = null; m.poss.stoppedAt = at; }
+    } else if (type === 'setPossession' && m.poss) {
+      if (m.poss.side && m.poss.since) m.poss[m.poss.side] += at - m.poss.since;
+      const give = p.side && p.side !== m.poss.side;
+      m.poss.side = give ? p.side : null; m.poss.since = give ? at : null; m.poss.stoppedAt = give ? null : at;
+    }
+  }
+  function queue(type, payload) {
+    const item = { type, payload, at: Date.now() };
+    outbox.push(item); saveOutbox();
+    applyLocal(type, payload, item.at);
+    render();
+    return { ok: true, queued: true, eventId: payload.eventId || payload.event?.id };
+  }
+  async function flushOutbox() {
+    if (flushing || !outbox.length) return;
+    flushing = true;
+    let sent = 0, rejected = 0, stillOffline = false;
+    try {
+      while (outbox.length) {
+        const it = outbox[0];
+        const r = await send(it.type, withAgo(it.type, it.payload, it.at));
+        if (r.offline) { stillOffline = true; break; }
+        if (r.res.status === 401 && r.useScorer) { outbox = []; saveOutbox(); kickedOut(r.out.error); return; }
+        if (!r.res.ok) { rejected++; if (r.res.status === 403 && /allow this phone/.test(r.out.error || '')) { scorer.newDevice = true; saveScorer(); break; } }
+        else sent++;
+        outbox.shift(); saveOutbox();
+      }
+    } finally { flushing = false; }
+    if (!stillOffline && (sent || rejected)) {
+      buzz([30, 30, 30]);
+      await fresh(); render(); // update first, so this message is the one that stays on screen
+      toast(rejected ? `Back online · ${sent} sent, ${rejected} not accepted (the match changed while you had no signal)` : `Back online · ${sent} saved action${sent === 1 ? '' : 's'} sent`);
+    }
+  }
+  window.addEventListener('online', () => flushOutbox());
+  setInterval(() => { if (outbox.length) flushOutbox(); }, 4000);
+  async function padApi(type, payload) {
+    if (type === 'addEvent' && !payload.event.id) payload = { ...payload, event: { ...payload.event, id: cid() } };
+    if (outbox.length || navigator.onLine === false) { flushOutbox(); return queue(type, payload); } // keep the order
+    const r = await send(type, payload);
+    if (r.offline) return queue(type, payload);
+    if (!r.res.ok) { handleFail(r.res, r.out, r.useScorer); return null; } // failures are shown, never thrown
     fresh();
-    return out;
+    return { ...r.out, eventId: r.out.eventId || payload.event?.id };
   }
   const saveScorer = () => localStorage.setItem('tl_scorer', JSON.stringify(scorer));
   function kickedOut(msg) {
@@ -1294,12 +1399,17 @@
       <a href="#/" class="back-link" style="justify-content:center;width:100%">${ic('back', 'sm')}Back to site</a></div>`;
   }
 
+  function offlineBar() {
+    if (!outbox.length) return '';
+    return `<div class="offline-bar">${ic('upload', 'sm')}<span><b>No signal</b> · ${outbox.length} action${outbox.length === 1 ? '' : 's'} saved on this phone. They send automatically when signal returns. Keep scoring.</span></div>`;
+  }
   function lobbyCard(m, mine) {
     const started = isLive(m) || played(m);
     return `<${mine ? `a href="#/score/${m.id}"` : 'div'} class="card sc-match ${mine ? 'mine' : ''} ${isLive(m) ? 'is-live' : ''}">
       <div class="hdr"><span>${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       <div class="row"><span class="side">${sideName(m, 'home')}</span><b>${started ? goals(m, 'home') : ''}</b></div>
       <div class="row"><span class="side">${sideName(m, 'away')}</span><b>${started ? goals(m, 'away') : ''}</b></div>
+      ${mine && m.status !== 'ft' ? `<div class="mode-line"><span class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))} scoring</span>${modeOf(m) === 'lite' ? 'Clock, goals and assists' : ''}</div>` : ''}
       ${mine ? `<span class="btn green score-go">${ic('pad')}${m.status === 'ft' ? 'Open' : isLive(m) ? 'Score this match' : 'Open score pad'}</span>` : ''}
     </${mine ? 'a' : 'div'}>`;
   }
@@ -1312,6 +1422,7 @@
     const next = S.matches.filter(m => m.status === 'scheduled' && !mine.includes(m)).sort(byKick).slice(0, 6);
     return `<div class="admin-head"><h2>${asScorer ? 'Hi ' + esc(scorer.name.split(' ')[0]) : 'Score pad'}</h2>
         ${asScorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Leave lobby</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div>
+      ${offlineBar()}
       ${asScorer && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b><br>Ask them to tap <b>Allow</b> next to your name. This screen updates by itself.</div></div>` : ''}
       <div class="section"><div class="section-head"><h2>${asScorer ? 'Your match' : 'Open a match to score'}</h2></div>
         ${mine.map(m => lobbyCard(m, true)).join('') || `<div class="card waiting"><span class="wait-dot"></span><div><b>Waiting for a match</b><div class="hint">Keep this screen open. When the organiser gives you a match it appears here and your phone buzzes.</div></div></div>`}</div>
@@ -1321,7 +1432,8 @@
   }
 
   // On the pad a scorer gets only the controls the organiser allows; the organiser gets everything.
-  const padCan = (m, k) => (scorer && m.scorerId === scorer.id) ? orgAllows(k) : true;
+  const ruleAllows = k => !(k === 'offside' && S.tournament.offsides === false); // tournament rules beat everything
+  const padCan = (m, k) => ruleAllows(k) && ((scorer && m.scorerId === scorer.id) ? allowsFor(m, k) : true);
   const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
   const TILE_ACTS = ['shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red']; // goals go through the team GOAL button
   function viewPad(m) {
@@ -1347,10 +1459,11 @@
     const recent = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6);
     const live = m.status === '1h' || m.status === '2h';
     return `<div class="pad">
+      ${offlineBar()}
       ${scorer && m.scorerId === scorer.id && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b> You can't score until they tap Allow.</div></div>` : ''}
       <div class="pad-top">
         <a href="#/score" class="pad-back" aria-label="Back to lobby">${ic('back')}</a>
-        <div class="pad-meta">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
+        <div class="pad-meta">${scorer && m.scorerId === scorer.id ? `<span class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))}</span> ` : ''}${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
         <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       </div>
       <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
@@ -1389,9 +1502,15 @@
     undoT = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('has-undo'); }, 5000);
   }
 
+  // Match minute on this phone right now (so a goal saved offline keeps its real minute)
+  function minuteNow(m) {
+    if (!m || !m.clockStart) return m && m.status === 'ht' ? halfFor(m) : '';
+    return m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
+  }
   async function record(mid, side, type, tile, extra = {}) {
     const name = tile?.dataset.name || '';
-    const out = await padApi('addEvent', { id: mid, event: { type, side, player: name, playerId: tile?.dataset.pid || '', minute: '', ...extra } });
+    const m = S.matches.find(x => x.id === mid);
+    const out = await padApi('addEvent', { id: mid, event: { type, side, player: name, playerId: tile?.dataset.pid || '', minute: minuteNow(m), ...extra } });
     if (!out) return null;
     buzz(type === 'goal' ? [30, 40, 30] : 15);
     undoToast(`${EV_LABEL[type]}${name ? ' · ' + shortName(name) : ''}`, () => padApi('removeEvent', { id: mid, eventId: out.eventId }));
@@ -1640,6 +1759,11 @@
     });
     on('[data-lineup]', el => matchLineup(el.dataset.lineup));
     on('[data-assign]', el => assignScorerModal(el.dataset.assign));
+    on('[data-showstats]', async el => {
+      const show = !el.dataset.on;
+      await api('setShowStats', { id: el.dataset.showstats, show });
+      toast(show ? 'Match stats are visible to the public' : 'Match stats hidden from the public (goals and assists still show)');
+    });
     on('[data-events]', el => eventsModal(el.dataset.events));
     bindScorersTab();
     on('[data-ref]', el => refereePicker(el.dataset.ref));
@@ -1698,6 +1822,7 @@
       };
     };
 
+    $app.querySelectorAll('[data-defmode]').forEach(b => b.onclick = async () => { await api('setScoringMode', { mode: b.dataset.defmode }); toast(`Default scoring mode: ${modeName(b.dataset.defmode)}`); });
     const scf = document.getElementById('scorerctl');
     if (scf) {
       const count = () => { const n = ALL_CONTROLS.filter(k => scf.elements.namedItem(k).checked).length; document.getElementById('ctl-count').textContent = `${n} of ${ALL_CONTROLS.length} controls on · unsaved`; scf.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('on')); };
@@ -1737,6 +1862,10 @@
     }
   }
 
-  // first load
-  fetchState();
+  // first load: show this phone's newest saved copy straight away (works with no signal),
+  // then anything older that arrives is ignored
+  try { const saved = JSON.parse(localStorage.getItem('tl_last_state') || 'null'); if (saved && saved.tournament) applyState({ ...saved, __local: true }); } catch {}
+  fetchState('?fresh=' + Date.now());
+  // offline support: the app opens even with no signal (see sw.js)
+  if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('/sw.js').catch(() => {});
 })();

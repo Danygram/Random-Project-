@@ -21,8 +21,10 @@ function emptyState() {
       playersPerSide: 7,   // 5s, 6s, 7s ... 11s
       squadMax: 0,         // 0 = no limit
       rollingSubs: true,
+      offsides: true,      // tournament rule: false = no offsides (removed from every score pad)
       referees: [],
-      scorerControls: null, // null = everything allowed; else { goal: true, assist: false, ... }
+      scorerControls: null, // Professional mode: null = everything allowed; else { goal: true, assist: false, ... }
+      scoringMode: 'pro',   // default for every match: 'pro' (full set) or 'lite' (clock + goals + assists)
       pointsWin: 3,
       pointsDraw: 1,
       announcement: '',
@@ -94,6 +96,8 @@ function newMatch(p = {}) {
     lineups: { home: null, away: null }, // { formation, starters: [playerId], subs: [playerId] }
     stats: null, // manual override { home: {possession, shots, ...}, away: {...} }
     scorerId: null, // sideline scorer allowed to enter this match
+    scoringMode: null, // this match only: 'pro' | 'lite' (null = tournament default)
+    showStats: true,   // organiser can hide this match's stats from the public
     poss: { home: 0, away: 0, side: null, since: null }, // live possession clock (ms)
     events: [], // { id, type: goal|og|yellow|red, side: home|away, player, minute }
   };
@@ -108,7 +112,9 @@ function migrate() {
   for (const m of state.matches) {
     // events can only exist once a match has kicked off; clear leftovers from older versions
     if (m.status === 'scheduled' && m.events?.length) { m.events = []; m.stats = null; m.penalties = null; }
-    if (m.halfMinutes === undefined) m.halfMinutes = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
+    if (m.halfMinutes === undefined) m.halfMinutes = null;
+    if (m.showStats === undefined) m.showStats = true;
+    if (m.scoringMode === undefined) m.scoringMode = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
 
 // ---------------------------------------------------------------------------
@@ -172,23 +178,33 @@ const clean = v => String(v ?? '').trim().slice(0, 120);
 const EVENT_TYPES = ['goal', 'og', 'yellow', 'red', 'shot_on', 'shot_off', 'save', 'interception', 'tackle', 'foul', 'corner', 'offside'];
 // What a sideline scorer may record. The organiser picks these in Settings › Scorer settings.
 const SCORER_CONTROLS = ['clock', 'possession', 'goal', 'assist', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red', 'corner', 'offside'];
-const allowed = key => { const c = state.tournament.scorerControls; return !c || !!c[key]; };
+// Lite scoring: match clock + goals (incl. own goals) + who scored + who assisted.
+const LITE_CONTROLS = ['clock', 'goal', 'og', 'assist'];
+const modeFor = m => (m && m.scoringMode) || state.tournament.scoringMode || 'pro';
+const allowed = (key, m) => {
+  if (key === 'offside' && state.tournament.offsides === false) return false;
+  if (modeFor(m) === 'lite') return LITE_CONTROLS.includes(key);
+  const c = state.tournament.scorerControls; return !c || !!c[key];
+};
 function scorerMayDo(type, payload, m) {
-  if (type === 'setStatus') return allowed('clock');
-  if (type === 'setPossession') return allowed('possession');
-  if (type === 'setAssist') return allowed('assist');
+  if (type === 'setStatus') return allowed('clock', m);
+  if (type === 'setPossession') return allowed('possession', m);
+  if (type === 'setAssist') return allowed('assist', m);
   if (type === 'addEvent') {
     const t = payload.event?.type;
-    if (!SCORER_CONTROLS.includes(t) || !allowed(t)) return false;
-    if (t === 'goal' && payload.event.assist && !allowed('assist')) return false;
+    if (!SCORER_CONTROLS.includes(t) || !allowed(t, m)) return false;
+    if (t === 'goal' && payload.event.assist && !allowed('assist', m)) return false;
     return true;
   }
   if (type === 'removeEvent') { // may only undo event types they're allowed to enter
     const e = m.events.find(x => x.id === payload.eventId);
-    return !!e && allowed(e.type);
+    return !e || allowed(e.type, m); // already gone (e.g. sent twice while offline) = fine
   }
   return false;
 }
+// Offline scoring: actions sent late carry `ago` (ms since the tap) so clock, minutes and
+// possession use when it really happened. Capped at 20 minutes.
+const actionTime = ago => { const a = +ago; return Number.isFinite(a) && a > 0 && a <= 20 * 60000 ? Date.now() - a : Date.now(); };
 function scorerName(name) {
   const n = clean(name);
   if (n.length < 2) throw new Error('Scorer name is required (at least 2 letters)');
@@ -208,13 +224,13 @@ function cleanPhone(p) {
 const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-8);
 // Stop the possession clock: nobody has the ball. `stoppedAt` lets the score pad remind the
 // scorer to give possession again once play restarts.
-function stopPossession(m) {
-  if (m.poss?.side && m.poss.since) m.poss[m.poss.side] += Date.now() - m.poss.since;
-  if (m.poss) { m.poss.side = null; m.poss.since = null; m.poss.stoppedAt = Date.now(); }
+function stopPossession(m, t = Date.now()) {
+  if (m.poss?.side && m.poss.since) { t = Math.max(t, m.poss.since); m.poss[m.poss.side] += t - m.poss.since; }
+  if (m.poss) { m.poss.side = null; m.poss.since = null; m.poss.stoppedAt = t; }
 }
-function givePossession(m, side) {
-  stopPossession(m);
-  m.poss.side = side; m.poss.since = Date.now(); m.poss.stoppedAt = null;
+function givePossession(m, side, t = Date.now()) {
+  stopPossession(m, t);
+  m.poss.side = side; m.poss.since = Math.max(t, m.poss.stoppedAt || 0); m.poss.stoppedAt = null;
 }
 // Events that stop play: the ball is dead until the scorer gives possession again.
 const DEAD_BALL = ['foul', 'yellow', 'red', 'corner', 'offside', 'shot_off', 'goal', 'og'];
@@ -232,6 +248,7 @@ const actions = {
     for (const k of ['halfMinutes', 'koHalfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
     if ('playersPerSide' in tournament) t.playersPerSide = Math.min(11, Math.max(3, +tournament.playersPerSide || 7));
     if ('rollingSubs' in tournament) t.rollingSubs = !!tournament.rollingSubs && tournament.rollingSubs !== 'false';
+    if ('offsides' in tournament) t.offsides = !!tournament.offsides && tournament.offsides !== 'false';
     if ('referees' in tournament) {
       const list = Array.isArray(tournament.referees) ? tournament.referees : String(tournament.referees || '').split('\n');
       t.referees = [...new Set(list.map(clean).filter(Boolean))].slice(0, 50);
@@ -323,15 +340,25 @@ const actions = {
     state.scorers = state.scorers.filter(x => x.id !== id);
     for (const m of state.matches) if (m.scorerId === id) m.scorerId = null;
   },
-  assignScorer({ id, scorerId }) {
+  assignScorer({ id, scorerId, mode }) {
     const m = findMatch(id);
     if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');
     m.scorerId = scorerId || null;
+    if (mode !== undefined) m.scoringMode = ['pro', 'lite'].includes(mode) ? mode : null;
   },
-  assignScorerPitch({ pitch, scorerId }) {
+  setMatchMode({ id, mode }) { findMatch(id).scoringMode = ['pro', 'lite'].includes(mode) ? mode : null; },
+  setScoringMode({ mode }) {
+    if (!['pro', 'lite'].includes(mode)) throw new Error('Mode must be Professional or Lite');
+    state.tournament.scoringMode = mode;
+  },
+  setShowStats({ id, show }) { findMatch(id).showStats = !!show; },
+  assignScorerPitch({ pitch, scorerId, mode }) {
     if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');
     let n = 0;
-    for (const m of state.matches) if ((m.pitch || '') === (pitch || '') && m.status !== 'ft') { m.scorerId = scorerId || null; n++; }
+    for (const m of state.matches) if ((m.pitch || '') === (pitch || '') && m.status !== 'ft') {
+      m.scorerId = scorerId || null; n++;
+      if (mode !== undefined) m.scoringMode = ['pro', 'lite'].includes(mode) ? mode : null;
+    }
     if (!n) throw new Error('No unfinished matches on that pitch');
   },
   deleteTeam({ id }) {
@@ -358,17 +385,18 @@ const actions = {
   deleteMatch({ id }) {
     state.matches = state.matches.filter(m => m.id !== id);
   },
-  setStatus({ id, status }) {
+  setStatus({ id, status, ago }) {
     const m = findMatch(id);
-    const half = halfFor(m);
+    const half = halfFor(m), t = actionTime(ago);
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
+    if (m.status === status) return; // sent twice (offline retry): nothing to do
     m.status = status;
-    if (status !== '1h' && status !== '2h') stopPossession(m);
+    if (status !== '1h' && status !== '2h') stopPossession(m, t);
     // Back to "not started" = undo the match everywhere: its goals, cards and stats are removed.
     if (status === 'scheduled') { m.poss = { home: 0, away: 0, side: null, since: null }; m.events = []; m.stats = null; m.penalties = null; }
-    if (status === '1h' || status === '2h') { stopPossession(m); } // play starts: waiting for first possession
-    if (status === '1h') { m.clockStart = Date.now(); m.clockOffset = 0; }
-    else if (status === '2h') { m.clockStart = Date.now(); m.clockOffset = half; }
+    if (status === '1h' || status === '2h') { stopPossession(m, t); } // play starts: waiting for first possession
+    if (status === '1h') { m.clockStart = t; m.clockOffset = 0; }
+    else if (status === '2h') { m.clockStart = t; m.clockOffset = half; }
     else m.clockStart = null;
     if (status === 'scheduled') m.clockOffset = 0;
   },
@@ -376,9 +404,14 @@ const actions = {
     const m = findMatch(id);
     if (!EVENT_TYPES.includes(event.type) || !['home', 'away'].includes(event.side)) throw new Error('Bad event');
     if (m.status === 'scheduled') throw new HttpError(409, 'Kick off the match first');
+    if (event.type === 'offside' && state.tournament.offsides === false) throw new HttpError(409, 'Offsides are switched off for this tournament');
+    // Phones may make the id themselves (offline); the same id sent twice is saved once.
+    const cid = /^[a-z0-9]{8,24}$/i.test(String(event.id || '')) ? String(event.id) : null;
+    if (cid) { const dup = m.events.find(x => x.id === cid); if (dup) return { eventId: dup.id }; }
+    const t = actionTime(event.ago);
     const e = {
-      id: uid(), type: event.type, side: event.side, player: clean(event.player),
-      minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute, by, at: Date.now(),
+      id: cid || uid(), type: event.type, side: event.side, player: clean(event.player),
+      minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute, by, at: t,
     };
     if (event.playerId) e.playerId = clean(event.playerId);
     if (event.type === 'goal' && clean(event.assist)) { e.assist = clean(event.assist); if (event.assistId) e.assistId = clean(event.assistId); }
@@ -386,8 +419,8 @@ const actions = {
     const live = m.status === '1h' || m.status === '2h';
     const tracking = m.poss && (m.poss.side || m.poss.home + m.poss.away > 0);
     if (live && tracking) {
-      if (DEAD_BALL.includes(e.type)) stopPossession(m);
-      else if (WINS_BALL.includes(e.type)) givePossession(m, e.side);
+      if (DEAD_BALL.includes(e.type)) stopPossession(m, t);
+      else if (WINS_BALL.includes(e.type)) givePossession(m, e.side, t);
     }
     return { eventId: e.id };
   },
@@ -396,13 +429,13 @@ const actions = {
     if (!e || e.type !== 'goal') throw new Error('Goal not found');
     e.assist = clean(assist) || undefined; e.assistId = clean(assistId) || undefined;
   },
-  setPossession({ id, side }) {
+  setPossession({ id, side, ago }) {
     const m = findMatch(id);
     if (side && !['home', 'away'].includes(side)) throw new Error('Bad side');
     if (side && m.status !== '1h' && m.status !== '2h') throw new HttpError(409, 'Possession can only be tracked while the ball is in play');
-    const was = m.poss.side;
-    if (side && side !== was) givePossession(m, side);
-    else stopPossession(m); // tapping the team that has the ball again = ball dead / paused
+    const was = m.poss.side, t = actionTime(ago);
+    if (side && side !== was) givePossession(m, side, t);
+    else stopPossession(m, t); // tapping the team that has the ball again = ball dead / paused
   },
   removeEvent({ id, eventId }) {
     const m = findMatch(id);
