@@ -456,6 +456,7 @@
       </section>
       ${live.length ? `<section class="section" id="live"><div class="section-head"><h2><span class="live-badge">LIVE</span> Now playing</h2></div>
         <div class="live-grid">${live.map(liveCard).join('')}</div></section>` : ''}
+      ${photoReel()}
       ${T.announcement ? `<div class="announce">${ic('megaphone')}<div>${esc(T.announcement)}</div></div>` : ''}
       <div class="share-card"><div><h3>${ic('share')}Share this tournament</h3><p>Send the link to players and fans. It opens straight to live scores, fixtures and the table.</p></div>
         <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>
@@ -463,8 +464,6 @@
         <div class="card">${upcoming.map(matchRow).join('') || '<div class="empty">No upcoming matches</div>'}</div></section>
       ${results.length ? `<section class="section"><div class="section-head"><h2>Latest results</h2><a href="#/matches">All${ic('arrow')}</a></div>
         <div class="card">${results.map(matchRow).join('')}</div></section>` : ''}
-      ${(S.gallery || []).length ? `<section class="section"><div class="section-head"><h2>Photos</h2><a href="#/gallery">See all ${S.gallery.length}${ic('arrow')}</a></div>
-        <div class="gal-strip">${S.gallery.slice(0, 6).map(ph => `<a href="#/gallery/${ph.id}" class="gal-thumb"><img loading="lazy" src="${imgUrl(ph, true)}" alt="${esc(ph.caption)}"></a>`).join('')}</div></section>` : ''}
       ${groups().length ? `<section class="section"><div class="section-head"><h2>Standings</h2><a href="#/standings">Full tables${ic('arrow')}</a></div>
         ${groups().map(g => standingsTable(g, true)).join('')}</section>` : ''}`;
   }
@@ -610,6 +609,18 @@
   }
 
   // ------------------------------------------------------------------ gallery
+  // Home page photo reel: every photo glides past on a loop. The loop position is worked out
+  // from the clock, so a live-score refresh redraws it without jumping back to the start.
+  function photoReel() {
+    const all = (S.gallery || []).slice(0, 30);
+    if (!all.length) return '';
+    const card = (ph, dup) => `<a href="#/gallery/${ph.id}" class="reel-card"${dup ? ' aria-hidden="true" tabindex="-1"' : ''}><img loading="${dup ? 'lazy' : 'eager'}" src="${imgUrl(ph, true)}" alt="${dup ? '' : esc(ph.caption || 'Photo')}">${ph.caption || ph.tag ? `<span class="reel-cap">${ph.tag ? `<em>${esc(ph.tag)}</em>` : ''}${esc(ph.caption || '')}</span>` : ''}</a>`;
+    const moving = all.length > 1;
+    const dur = Math.max(18, all.length * 5); // about 5 s per photo
+    const delay = -((Date.now() / 1000) % dur).toFixed(2);
+    return `<section class="section"><div class="section-head"><h2>Photos</h2><a href="#/gallery">See all ${S.gallery.length}${ic('arrow')}</a></div>
+      <div class="reel${moving ? ' moving' : ''}"><div class="reel-track" style="--dur:${dur}s;animation-delay:${delay}s">${all.map(ph => card(ph)).join('')}${moving ? all.map(ph => card(ph, true)).join('') : ''}</div></div></section>`;
+  }
   const imgUrl = (ph, thumb) => `/api/gallery/img/${ph.id}${thumb ? '_t' : ''}`;
   let galFilter = '';
   function viewGallery(openId) {
