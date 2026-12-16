@@ -33,10 +33,10 @@ Nothing else to set up. The app creates its tables on first run and locks them s
    | Name | Where to find it |
    |---|---|
    | `ADMIN_PASSWORD` | Your choice. This is the organiser login |
-   | `DATABASE_URL` | Supabase → **Connect** → **Transaction pooler** → copy the URI (port **6543**). Replace `[YOUR-PASSWORD]` with your database password |
+   | `DATABASE_URL` | Supabase → **Connect** → **Transaction pooler** → copy the URI (host `…pooler.supabase.com`, port **6543**). Replace `[YOUR-PASSWORD]` with your database password. **Not** the *Direct connection* (`db.….supabase.co:5432`): it is IPv6-only and Vercel can't reach it |
    | `SUPABASE_URL` | Supabase → Project Settings → **API** → Project URL |
-   | `SUPABASE_ANON_KEY` | Same page → `anon` `public` key |
-   | `SUPABASE_SERVICE_ROLE_KEY` | Same page → `service_role` key (secret: only ever paste it into Vercel) |
+   | `SUPABASE_ANON_KEY` | Same page → `anon` `public` key, **or** the new **Publishable key** (`sb_publishable_…`) |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Same page → `service_role` key, **or** the new **Secret key** (`sb_secret_…`). Secret: only ever paste it into Vercel |
 
    **Shortcut:** Vercel → your project → **Storage / Integrations → Supabase → Connect**. This fills in `POSTGRES_URL` and the `SUPABASE_*` keys for you. The app accepts `POSTGRES_URL` in place of `DATABASE_URL`. You still add `ADMIN_PASSWORD` yourself.
 
