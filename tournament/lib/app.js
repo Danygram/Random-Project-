@@ -36,6 +36,7 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
   });
 
   // What the browser should use for live updates. Only public values (Supabase anon key is public by design).
+  const BUILD = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || '').slice(0, 12);
   app.get('/api/config', (_req, res) => {
     res.set('Cache-Control', 'public, max-age=60');
     const sb = realtime.supabase;
@@ -49,6 +50,7 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
       const st = core.publicState(await store.read());
       const v = +req.query.v || 0;
       if (req.query.fresh) res.set('Cache-Control', 'no-store');
+      if (BUILD) res.set('X-Build', BUILD); // lets open pages notice a new deploy and reload
       else if (v && st.updatedAt >= v) res.set('Cache-Control', 'public, max-age=0, s-maxage=300');
       else res.set('Cache-Control', 'public, max-age=0, s-maxage=2, stale-while-revalidate=10');
       res.json(st);

@@ -88,11 +88,22 @@
     scheduleRender();
   }
   async function fetchState(query = '') {
-    try { const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) return applyState(await res.json()); } catch {}
+    try { const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) { if (query.startsWith('?fresh=')) checkBuild(res.headers.get('x-build')); return applyState(await res.json()); } } catch {}
     // no signal: use the last copy this phone saw (newer than anything the offline cache may hold)
     if (!S) { try { const st = JSON.parse(localStorage.getItem('tl_last_state') || 'null'); if (st) applyState({ ...st, __local: true }); } catch {} }
   }
   const fresh = () => fetchState('?fresh=' + Date.now());
+  // A new version was deployed while this page was open: reload once to pick it up
+  // (unsaved scorer actions live in localStorage, so nothing is lost).
+  let BUILD = null;
+  function checkBuild(b) {
+    if (!b) return;
+    if (!BUILD) { BUILD = b; return; }
+    if (b === BUILD || sessionStorage.getItem('tl_reloaded_for') === b) return;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    if (typing || document.body.classList.contains('modal-open')) return; // try again on the next check
+    sessionStorage.setItem('tl_reloaded_for', b); location.reload();
+  }
   const conn = online => document.getElementById('conn').classList.toggle('hidden', online);
   const loadScript = src => new Promise((ok, bad) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = bad; document.head.appendChild(el); });
   // Background check: slow while realtime is healthy, every 5 s when it isn't.
