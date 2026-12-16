@@ -76,6 +76,8 @@
     if (!st || !st.tournament) return;
     if (S && (st.updatedAt || 0) <= (S.updatedAt || 0)) return; // ignore old or duplicate copies
     S = st;
+    if (token && route().name === 'admin') loadScorersSoon(); // new lobby joiners appear without a reload
+    if (scorer) { noticeAssignments(); if (route().name === 'score') checkScorer(true); }
     document.title = S.tournament.name + ' — Live';
     document.getElementById('brand-name').textContent = S.tournament.name;
     scheduleRender();
@@ -115,7 +117,7 @@
 
   function scheduleRender() {
     const a = document.activeElement;
-    if (route().name === 'admin' && a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { pendingRender = true; return; }
+    if (['admin', 'score'].includes(route().name) && a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { pendingRender = true; return; }
     if (!document.getElementById('modal').classList.contains('hidden') && ['admin', 'score'].includes(route().name)) { pendingRender = true; return; }
     render();
   }
@@ -534,7 +536,17 @@
     if (!m) return '<div class="card"><div class="empty">Match not found</div></div>';
     const started = isLive(m) || played(m);
     const evs = m.events.slice().sort((a, b) => (a.minute ?? 999) - (b.minute ?? 999));
-    const scorerList = side => evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).map(e => `<div>${esc(shortName(e.player))}${e.type === 'og' ? ' (OG)' : ''}${e.minute != null ? ` ${e.minute}'` : ''}</div>`).join('');
+    // One line per scorer, minutes grouped: "Mehta 11', 14'"
+    const scorerList = side => {
+      const by = new Map();
+      evs.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side && e.player).forEach(e => {
+        const k = e.player + (e.type === 'og' ? ' (OG)' : '');
+        if (!by.has(k)) by.set(k, []);
+        if (e.minute != null) by.get(k).push(e.minute + "'");
+      });
+      return [...by].map(([n, mins]) => `<div><b>${esc(shortName(n.replace(' (OG)', '')))}${n.endsWith('(OG)') ? ' <small>OG</small>' : ''}</b>${mins.length ? ' ' + mins.join(', ') : ''}</div>`).join('');
+    };
+    const hasScorers = evs.some(e => (e.type === 'goal' || e.type === 'og') && e.player);
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
         <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${halfFor(m) ? ` · 2 × ${halfFor(m)} min` : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
@@ -545,7 +557,7 @@
         </div>
         <div class="status">${status}</div>
         ${m.penalties && played(m) ? `<div class="status">Penalties: ${+m.penalties.home} - ${+m.penalties.away}</div>` : ''}
-        ${started ? `<div class="sc-list"><div>${scorerList('home')}</div><div>${scorerList('away')}</div></div>` : ''}
+        ${started && hasScorers ? `<div class="sc-list"><div class="scl home">${scorerList('home')}</div><span class="scl-ic">${ic('ball')}</span><div class="scl away">${scorerList('away')}</div></div>` : ''}
       </div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Match events</h2></div>
         <div class="card"><div class="timeline">${evs.filter(e => KEY_EVENTS.includes(e.type) && (e.player || e.type !== 'goal')).map(e => {
@@ -660,7 +672,7 @@
       <form id="tname" class="card pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
         <label class="f" style="flex:1 1 220px">Tournament name<input class="in" name="name" value="${esc(S.tournament.name)}" required placeholder="e.g. Champions Cup 2026"></label>
         <button class="btn green">Save name</button></form>
-      <div class="admin-tabs">${tabs.map(([k, i, l]) => `<button data-atab="${k}" class="${adminTab === k ? 'active' : ''}">${ic(i)}${l}</button>`).join('')}</div>${body}`;
+      <div class="admin-tabs">${tabs.map(([k, i, l]) => `<button data-atab="${k}" class="${adminTab === k ? 'active' : ''}">${ic(i)}${l}${k === 'scorers' && needsAttention() ? `<i class="tab-badge">${needsAttention()}</i>` : ''}</button>`).join('')}</div>${body}`;
   }
 
   function adminLive() {
@@ -686,13 +698,14 @@
     const row = side => `<div class="ctl-team">
         <div class="nm">${sideName(m, side)}</div>
         <div class="sc">${goals(m, side)}</div>
-        <button class="btn green goal-btn" data-goal="${m.id}|${side}">${ic('plus')}Goal</button>
-        <button class="btn sec card-btn" data-card="${m.id}|${side}" aria-label="Card">${ic('cardIcon')}</button>
+        <button class="btn green goal-btn" data-goal="${m.id}|${side}" ${m.status === 'scheduled' ? 'disabled title="Kick off first"' : ''}>${ic('plus')}Goal</button>
+        <button class="btn sec card-btn" data-card="${m.id}|${side}" aria-label="Card" ${m.status === 'scheduled' ? 'disabled title="Kick off first"' : ''}>${ic('cardIcon')}</button>
       </div>`;
     const tool = (attr, icon, label, extra = '') => `<button class="btn sm ghost" ${attr}>${ic(icon)}<span>${label}</span>${extra}</button>`;
     return `<div class="ctl ${isLive(m) ? 'live' : ''}">
       <div class="hdr"><div class="meta"><span>${esc(stageLabel(m))}</span><span>${ic('clock')}${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span><span>${ic('whistle')}${m.referee ? esc(m.referee) : '<span class="no-ref">No referee</span>'}</span><span>${ic('pad')}${scorerName(m.scorerId) ? esc(scorerName(m.scorerId)) : 'No scorer'}</span></div>${statusHtml(m) || '<span class="sched">Scheduled</span>'}</div>
       ${row('home')}${row('away')}
+      ${m.status === 'scheduled' ? `<div class="hint kick-hint">${ic('play', 'sm')}Kick off to start recording goals and cards</div>` : ''}
       ${evs ? `<div class="evs">${evs}</div>` : ''}
       ${next ? `<button class="btn ${next[3]} status-main" data-status="${m.id}|${next[0]}">${ic(next[1])}${next[2]}</button>` : ''}
       <div class="tools">
@@ -1041,9 +1054,12 @@
   }
   const scorerName = id => (adminScorers || []).find(x => x.id === id)?.name || (id ? 'Assigned' : '');
   const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  const seenLabel = sc => sc.lastSeen ? `Active ${ago(sc.lastSeen)}` : 'Not logged in yet';
+  const online = sc => sc.lastSeen && Date.now() - sc.lastSeen < 75000;
+  const seenLabel = sc => online(sc) ? 'Online' : sc.lastSeen ? `Seen ${ago(sc.lastSeen)}` : 'Not joined yet';
   const scoreUrl = () => `${location.origin}${location.pathname}#/score`;
-  const scorerMsg = sc => `Hi ${sc.name}, you're a sideline scorer for *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Enter your PIN: *${sc.pin}*\n3. Pick your match and score it live.${scorerGuide()}`;
+  const activeFor = id => S.matches.filter(m => m.scorerId === id && m.status !== 'ft').sort(byKick);
+  const needsAttention = () => (adminScorers || []).filter(sc => !sc.blocked && (sc.newDevice || (online(sc) && !activeFor(sc.id).length))).length;
+  const lobbyMsg = () => `Hi! You're helping score *${S.tournament.name}*.\n\n1. Open: ${scoreUrl()}\n2. Type your name and phone number\n3. Wait in the lobby. I'll give you a match.${scorerGuide()}`;
   function scorerGuide() {
     const on = k => orgAllows(k);
     if (!PLAYER_ACTS.some(on)) return on('possession') ? '\n\nTap the team that has the ball to track possession.' : '';
@@ -1054,93 +1070,92 @@
     if (on('possession')) lines.push('Tap a team under "Who has the ball?" for possession');
     return '\n\n' + lines.join('\n');
   }
+  let scorersTimer = null;
+  function loadScorersSoon() { if (!scorersTimer) scorersTimer = setTimeout(() => { scorersTimer = null; loadScorers(); }, 300); }
+  // keep online status fresh while the organiser is looking
+  setInterval(() => { if (token && route().name === 'admin' && ['scorers', 'live'].includes(adminTab) && document.visibilityState === 'visible') loadScorers(); }, 15000);
 
   function adminScorersTab() {
-    const list = adminScorers || [];
-    const pitches = [...new Set(S.matches.map(m => m.pitch || ''))].sort();
-    const assigned = id => S.matches.filter(m => m.scorerId === id);
-    return `<div class="card pad stack"><b>Sideline scorers</b>
-        <div class="hint">Add a person for each ground. They get a 4-digit PIN, open <b>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</b> on their phone and can only score the matches you give them. You can still edit everything they enter.</div>
-        <div class="ctl-summary">${ic('sliders', 'sm')}<span>Scorers can enter: <b>${controlsOn().length === ALL_CONTROLS.length ? 'everything' : controlsOn().length ? controlsOn().length + ' of ' + ALL_CONTROLS.length + ' controls' : 'nothing (view only)'}</b></span><button type="button" class="btn ghost sm" data-atab="settings" id="to-scset">Change</button></div>
-        <form id="addscorer" style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" name="name" placeholder="Scorer name (required), e.g. Rahul – Pitch 1" required minlength="2" maxlength="60" autocomplete="off" style="flex:1 1 200px"><button class="btn green">${ic('plus')}Add scorer</button></form></div>
-      <div class="section" style="margin-top:16px"><div class="section-head"><h2>Scorers (${list.length})</h2></div>
-      ${list.length ? `<div class="kick-all-row"><button class="btn ghost sm" id="kick-all">${ic('logout')}Log out all scorers</button></div>` : ''}
-      ${list.map(sc => `<div class="card scorer-card ${sc.blocked ? 'blocked' : ''}">
-        <div class="sc-top"><div class="grow"><b>${esc(sc.name)}</b>
-            <div class="sm">${sc.blocked ? '<span class="badge-blocked">Blocked</span> · ' : seenLabel(sc)} · ${assigned(sc.id).length} match${assigned(sc.id).length === 1 ? '' : 'es'}</div></div>
-          <div class="pin ${sc.blocked ? 'off' : ''}" title="PIN">${esc(sc.pin)}</div></div>
+    const list = (adminScorers || []).slice();
+    const rank = sc => sc.blocked ? 4 : sc.newDevice ? 0 : online(sc) && !activeFor(sc.id).length ? 1 : activeFor(sc.id).length ? 2 : 3;
+    list.sort((a, b) => rank(a) - rank(b) || (b.lastSeen || 0) - (a.lastSeen || 0));
+    const open = S.matches.filter(m => m.status !== 'ft').sort((a, b) => (isLive(b) - isLive(a)) || byKick(a, b));
+    const pitches = [...new Set(open.map(m => m.pitch).filter(Boolean))].sort();
+    const giveOpts = sc => `<option value="">Give a match…</option>
+      ${open.map(m => `<option value="${m.id}" ${m.scorerId === sc.id ? 'disabled' : ''}>${isLive(m) ? 'LIVE · ' : ''}${m.kickoff ? fmtTime(m.kickoff) + ' · ' : ''}${esc(team(m.home)?.name || m.homeLabel || 'TBD')} v ${esc(team(m.away)?.name || m.awayLabel || 'TBD')}${m.pitch ? ' · ' + esc(m.pitch) : ''}${m.scorerId && m.scorerId !== sc.id ? ` (${esc(scorerName(m.scorerId))})` : ''}</option>`).join('')}
+      ${pitches.length ? `<optgroup label="Every unfinished match on…">${pitches.map(p => `<option value="pitch:${esc(p)}">${esc(p)}</option>`).join('')}</optgroup>` : ''}`;
+    const badge = sc => sc.blocked ? '<span class="lb-badge dark">Blocked</span>' : sc.newDevice ? '<span class="lb-badge red">New phone</span>'
+      : activeFor(sc.id).some(isLive) ? '<span class="lb-badge green">Scoring now</span>' : activeFor(sc.id).length ? '<span class="lb-badge">Has a match</span>'
+      : online(sc) ? '<span class="lb-badge amber">Waiting for a match</span>' : '';
+    return `<div class="card pad stack"><b>Scorer lobby</b>
+        <div class="hint">Volunteers open the scorer link, type their <b>name and phone number</b> and wait here. Give each one a match when it's time — they can only score what you give them, and you can take it back any time.</div>
+        <div class="link-box"><span>${esc(scoreUrl().replace(/^https?:\/\//, ''))}</span><button class="btn sec sm" id="copy-sclink">${ic('copy')}Copy</button>
+          <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(lobbyMsg())}">${ic('chat')}Share</a></div>
+        <div class="ctl-summary">${ic('sliders', 'sm')}<span>Scorers can enter: <b>${controlsOn().length === ALL_CONTROLS.length ? 'everything' : controlsOn().length ? controlsOn().length + ' of ' + ALL_CONTROLS.length + ' controls' : 'nothing (view only)'}</b></span><button type="button" class="btn ghost sm" id="to-scset">Change</button></div></div>
+      <div class="section" style="margin-top:16px"><div class="section-head"><h2>In the lobby (${list.filter(x => !x.blocked).length})</h2>
+        ${list.length ? `<button class="btn ghost sm" id="kick-all">${ic('logout')}Log out all</button>` : ''}</div>
+      ${list.map(sc => `<div class="card scorer-card ${sc.blocked ? 'blocked' : ''} ${sc.newDevice && !sc.blocked ? 'attn' : ''}">
+        <div class="sc-top"><span class="presence ${online(sc) ? 'on' : ''}"></span><div class="grow"><b>${esc(sc.name)}</b>
+            <div class="sm">${esc(sc.phone || '')} · ${seenLabel(sc)}</div></div>${badge(sc)}</div>
+        ${sc.phone ? `<div class="sc-actions contact"><a class="btn sec sm" href="tel:${esc(sc.phone)}">${ic('phone')}Call</a><a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/${esc(sc.phone.replace(/\D/g, ''))}">${ic('chat')}WhatsApp</a></div>` : ''}
+        ${sc.newDevice && !sc.blocked ? `<div class="attn-box">${ic('alert', 'sm')}<span>${esc(sc.name.split(' ')[0])} joined again (new phone, or after being logged out). They can't score until you allow it.</span><button class="btn green sm" data-allow="${sc.id}">${ic('check')}Allow</button></div>` : ''}
+        ${activeFor(sc.id).length ? `<div class="sc-matches">${activeFor(sc.id).map(m => `<span class="${isLive(m) ? 'live' : ''}">${isLive(m) ? '<i class="live-badge">LIVE</i>' : ''}${m.kickoff ? fmtTime(m.kickoff) + ' · ' : ''}${nameFor(m, 'home')} v ${nameFor(m, 'away')}${m.pitch ? ' · ' + esc(m.pitch) : ''}<button data-unassign="${m.id}" aria-label="Take this match back">${ic('x')}</button></span>`).join('')}</div>` : ''}
+        ${!sc.blocked ? `<div class="sc-assign"><select class="in" data-give="${sc.id}">${giveOpts(sc)}</select></div>` : ''}
         <div class="sc-actions">
-          <a class="btn wa sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(scorerMsg(sc))}">${ic('chat')}Send</a>
-          <button class="btn sec sm" data-copysc="${sc.id}">${ic('copy')}Copy</button>
           <button class="btn sec sm" data-rename="${sc.id}">${ic('edit')}Rename</button>
           <button class="btn dark sm" data-kick="${sc.id}" ${sc.blocked ? 'disabled' : ''}>${ic('logout')}Kick out</button>
           <button class="btn ghost sm" data-block="${sc.id}">${ic('lock')}${sc.blocked ? 'Unblock' : 'Block'}</button>
-          <button class="btn ghost sm" data-newpin="${sc.id}">${ic('reset')}New PIN</button>
           <button class="btn ghost sm" data-delsc="${sc.id}">${ic('x')}Remove</button>
         </div>
-        <div class="sc-assign"><select class="in" data-pitchfor="${sc.id}"><option value="">Give all matches on…</option>${pitches.map(p => `<option value="${esc(p)}">${esc(p || 'No pitch set')}</option>`).join('')}</select></div>
-        ${assigned(sc.id).length ? `<div class="sc-matches">${assigned(sc.id).sort(byKick).map(m => `<span>${fmtTime(m.kickoff)} · ${nameFor(m, 'home')} v ${nameFor(m, 'away')}</span>`).join('')}</div>` : ''}
-      </div>`).join('') || '<div class="card"><div class="empty">No scorers yet. Scoring is optional — you can also score from Live control.</div></div>'}</div>`;
+      </div>`).join('') || '<div class="card"><div class="empty">Nobody in the lobby yet. Share the scorer link above. Scoring is optional: you can also score from Live control.</div></div>'}</div>`;
   }
 
   function bindScorersTab() {
-    const f = document.getElementById('addscorer');
-    if (f) f.onsubmit = async e => {
-      e.preventDefault();
-      const name = f.elements.namedItem('name').value.trim();
-      if (name.length < 2) { toast('Scorer name is required'); f.elements.namedItem('name').focus(); return; }
-      await api('addScorer', { name }); await loadScorers(); toast('Scorer added');
-    };
+    const act = async (type, payload, msg) => { if (await api(type, payload).catch(() => null)) { await loadScorers(); if (msg) toast(msg); } };
     const ts = document.getElementById('to-scset');
     if (ts) ts.onclick = () => { adminTab = 'settings'; render(); document.getElementById('scorerctl')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const cp = document.getElementById('copy-sclink');
+    if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(scoreUrl()); toast('Scorer link copied'); } catch { toast(scoreUrl()); } };
     const ka = document.getElementById('kick-all');
-    if (ka) ka.onclick = async () => { if (!confirm('Log out ALL scorers now? They can log in again with their PIN.')) return; await api('kickAllScorers'); await loadScorers(); toast('All scorers logged out'); };
-    $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
-      const sc = adminScorers.find(x => x.id === b.dataset.kick);
-      if (!confirm(`Kick out ${sc.name}? Their next tap logs them out. Their PIN still works unless you block it.`)) return;
-      await api('kickScorer', { id: sc.id }); await loadScorers(); toast(`${sc.name} kicked out`);
+    if (ka) ka.onclick = () => { if (confirm('Log out ALL scorers now? They can rejoin, but you must tap Allow before they score again.')) act('kickAllScorers', {}, 'All scorers logged out'); };
+    const find = id => adminScorers.find(x => x.id === id);
+    $app.querySelectorAll('[data-allow]').forEach(b => b.onclick = () => act('allowScorerDevice', { id: b.dataset.allow }, `${find(b.dataset.allow).name} can score now`));
+    $app.querySelectorAll('[data-kick]').forEach(b => b.onclick = () => {
+      const sc = find(b.dataset.kick);
+      if (confirm(`Kick out ${sc.name}? Their next tap logs them out. If they rejoin, you'll need to tap Allow.`)) act('kickScorer', { id: sc.id }, `${sc.name} kicked out`);
     });
-    $app.querySelectorAll('[data-block]').forEach(b => b.onclick = async () => {
-      const sc = adminScorers.find(x => x.id === b.dataset.block);
-      const block = !sc.blocked;
-      if (block && !confirm(`Block ${sc.name}? They're logged out now and their PIN won't work until you unblock.`)) return;
-      await api('blockScorer', { id: sc.id, blocked: block }); await loadScorers(); toast(block ? `${sc.name} blocked` : `${sc.name} unblocked`);
+    $app.querySelectorAll('[data-block]').forEach(b => b.onclick = () => {
+      const sc = find(b.dataset.block), block = !sc.blocked;
+      if (!block || confirm(`Block ${sc.name}? They're logged out now and can't rejoin until you unblock.`)) act('blockScorer', { id: sc.id, blocked: block }, block ? `${sc.name} blocked` : `${sc.name} unblocked`);
     });
-    $app.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
-      const sc = adminScorers.find(x => x.id === b.dataset.rename);
+    $app.querySelectorAll('[data-rename]').forEach(b => b.onclick = () => {
+      const sc = find(b.dataset.rename);
       const name = (prompt('Scorer name (required)', sc.name) ?? '').trim();
       if (!name) return toast('Name not changed — a name is required');
       if (name.length < 2) return toast('Name needs at least 2 letters');
-      await api('updateScorer', { id: sc.id, name }); await loadScorers(); toast('Renamed');
+      act('renameScorer', { id: sc.id, name }, 'Renamed');
     });
-    $app.querySelectorAll('[data-copysc]').forEach(b => b.onclick = async () => {
-      const sc = adminScorers.find(x => x.id === b.dataset.copysc);
-      try { await navigator.clipboard.writeText(scorerMsg(sc).replace(/\*/g, '')); toast('Copied'); } catch { toast('Copy failed'); }
-    });
-    $app.querySelectorAll('[data-newpin]').forEach(b => b.onclick = async () => {
-      if (!confirm('Make a new PIN? The scorer is logged out and the old PIN stops working straight away.')) return;
-      await api('updateScorer', { id: b.dataset.newpin, newPin: true }); await loadScorers(); toast('New PIN made');
-    });
-    $app.querySelectorAll('[data-delsc]').forEach(b => b.onclick = async () => {
-      if (!confirm('Remove this scorer? Their matches become unassigned.')) return;
-      await api('deleteScorer', { id: b.dataset.delsc }); await loadScorers(); toast('Scorer removed');
-    });
-    $app.querySelectorAll('[data-pitchfor]').forEach(sel => sel.onchange = async () => {
-      if (!sel.value && sel.selectedIndex === 0) return;
-      await api('assignScorerPitch', { pitch: sel.value, scorerId: sel.dataset.pitchfor }); toast('Matches assigned');
+    $app.querySelectorAll('[data-delsc]').forEach(b => b.onclick = () => { if (confirm('Remove this scorer from the lobby? Their matches become unassigned.')) act('deleteScorer', { id: b.dataset.delsc }, 'Scorer removed'); });
+    $app.querySelectorAll('[data-unassign]').forEach(b => b.onclick = () => { if (confirm('Take this match back? The scorer stops being able to score it straight away.')) act('assignScorer', { id: b.dataset.unassign, scorerId: '' }, 'Match taken back'); });
+    $app.querySelectorAll('[data-give]').forEach(sel => sel.onchange = () => {
+      const v = sel.value, sc = find(sel.dataset.give); if (!v) return;
+      if (v.startsWith('pitch:')) return act('assignScorerPitch', { pitch: v.slice(6), scorerId: sc.id }, `${sc.name} has every match on ${v.slice(6)}`);
+      const m = S.matches.find(x => x.id === v);
+      if (m.scorerId && m.scorerId !== sc.id && !confirm(`${scorerName(m.scorerId)} has this match. Give it to ${sc.name} instead?`)) { sel.value = ''; return; }
+      act('assignScorer', { id: v, scorerId: sc.id }, `Match given to ${sc.name}`);
     });
   }
 
   function assignScorerModal(mid) {
     const m = S.matches.find(x => x.id === mid);
-    const list = adminScorers || [];
+    const list = (adminScorers || []).filter(sc => !sc.blocked).sort((a, b) => online(b) - online(a));
     openModal(`<h3>Sideline scorer</h3><div class="hint" style="margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · ${fmtTime(m.kickoff)}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
-      ${list.length ? `<form id="asf" class="ref-list">${list.map(sc => `<label><input type="radio" name="sc" value="${sc.id}" ${m.scorerId === sc.id ? 'checked' : ''}> ${esc(sc.name)} <span class="opt">PIN ${esc(sc.pin)}</span></label>`).join('')}
+      ${list.length ? `<form id="asf" class="ref-list">${list.map(sc => `<label><input type="radio" name="sc" value="${sc.id}" ${m.scorerId === sc.id ? 'checked' : ''}><span class="presence ${online(sc) ? 'on' : ''}"></span> ${esc(sc.name)} <span class="opt">${seenLabel(sc)}${activeFor(sc.id).filter(x => x.id !== m.id).length ? ' · has another match' : ''}${sc.newDevice ? ' · needs Allow' : ''}</span></label>`).join('')}
         <label><input type="radio" name="sc" value="" ${!m.scorerId ? 'checked' : ''}> No scorer</label></form>`
-        : `<div class="hint">No scorers yet. Add them in the Scorers tab.</div>`}
+        : `<div class="hint">Nobody in the scorer lobby yet. Share the scorer link from the Scorers tab.</div>`}
       <div class="actions"><button class="btn ghost" data-close>Cancel</button>${list.length ? `<button class="btn green" id="as-save">Save</button>` : `<button class="btn green" id="as-go">Go to Scorers</button>`}</div>`);
     const sv = document.getElementById('as-save');
-    if (sv) sv.onclick = async () => { const v = document.querySelector('#asf [name=sc]:checked')?.value || ''; await api('assignScorer', { id: mid, scorerId: v }); closeModal(); toast('Scorer saved'); };
+    if (sv) sv.onclick = async () => { const v = document.querySelector('#asf [name=sc]:checked')?.value || ''; await api('assignScorer', { id: mid, scorerId: v }); await loadScorers(); closeModal(); toast('Scorer saved'); };
     const go = document.getElementById('as-go');
     if (go) go.onclick = () => { closeModal(); adminTab = 'scorers'; render(); };
   }
@@ -1165,10 +1180,10 @@
   async function refreshState() { await fresh(); }
 
   // ================================================================== SIDELINE SCORE PAD
-  // Scorers log in with a 4-digit PIN and see only their assigned matches.
+  // Volunteers join a lobby with name + phone, then score only the matches the organiser gives them.
   // The organiser (admin token) can open the pad for any match.
-  let scorer = JSON.parse(localStorage.getItem('tl_scorer') || 'null'); // { token, id, name }
-  let pinBuf = '';
+  let scorer = JSON.parse(localStorage.getItem('tl_scorer') || 'null'); // { token, id, name, newDevice }
+  if (scorer && !scorer.token) scorer = null;
   const canScore = m => !!m && ((scorer && m.scorerId === scorer.id) || !!token);
   async function padApi(type, payload) {
     const m = S.matches.find(x => x.id === payload.id);
@@ -1179,26 +1194,57 @@
     });
     const out = await res.json().catch(() => ({}));
     if (res.status === 401 && useScorer) { kickedOut(out.error); }
+    if (res.status === 403 && useScorer && /allow this phone/.test(out.error || '')) { scorer.newDevice = true; saveScorer(); render(); }
     if (!res.ok) { if (res.status !== 401) toast(out.error || 'Could not save'); return null; } // failures are shown, never thrown
     fresh();
     return out;
   }
+  const saveScorer = () => localStorage.setItem('tl_scorer', JSON.stringify(scorer));
   function kickedOut(msg) {
-    scorer = null; localStorage.removeItem('tl_scorer'); pinBuf = '';
+    scorer = null; localStorage.removeItem('tl_scorer'); myMatches = null;
     buzz([80, 60, 80]);
     location.hash = '#/score';
     render();
     toast(msg || 'You were logged out by the organiser');
   }
-  // Re-check the session whenever the scorer opens a screen (at most every 15 s)
-  let lastCheck = 0;
-  async function checkScorer() {
-    if (!scorer || Date.now() - lastCheck < 15000) return;
+  // Check the session (logged out? allowed yet?) and tell the organiser we're still here.
+  let lastCheck = 0, checkQueued = null;
+  async function checkScorer(force) {
+    if (!scorer || (!force && Date.now() - lastCheck < 15000)) return;
+    const wait = 1500 - (Date.now() - lastCheck);
+    if (wait > 0) { // just checked: run once more right after, so an update is never missed
+      if (!checkQueued) checkQueued = setTimeout(() => { checkQueued = null; checkScorer(true); }, wait);
+      return;
+    }
     lastCheck = Date.now();
     try {
       const res = await fetch('/api/scorer/me', { headers: { 'x-scorer-token': scorer.token } });
-      if (res.status === 401) kickedOut((await res.json().catch(() => ({}))).error);
+      const out = await res.json().catch(() => ({}));
+      if (res.status === 401) return kickedOut(out.error);
+      if (res.ok && !!out.newDevice !== !!scorer.newDevice) {
+        scorer.newDevice = !!out.newDevice; saveScorer();
+        if (!scorer.newDevice) { buzz([40, 40, 40]); toast('The organiser let you in. You can score now.'); }
+        render();
+      }
     } catch {}
+  }
+  setInterval(() => { if (scorer && route().name === 'score' && document.visibilityState === 'visible') checkScorer(true); }, 20000);
+  // Tell the scorer when the organiser gives them a new match
+  let myMatches = null;
+  function noticeAssignments() {
+    if (!scorer || !S) return;
+    const now = S.matches.filter(m => m.scorerId === scorer.id && m.status !== 'ft').map(m => m.id);
+    if (myMatches) {
+      const added = now.filter(id => !myMatches.includes(id));
+      if (added.length) {
+        const m = S.matches.find(x => x.id === added[0]);
+        buzz([60, 60, 60, 60, 120]);
+        toast(`You've got a match: ${team(m.home)?.name || m.homeLabel || 'TBD'} v ${team(m.away)?.name || m.awayLabel || 'TBD'}`);
+      }
+      const removed = myMatches.filter(id => !now.includes(id) && S.matches.find(x => x.id === id)?.status !== 'ft');
+      if (removed.length) { buzz([200]); toast('The organiser took a match back'); }
+    }
+    myMatches = now;
   }
   const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
@@ -1216,34 +1262,51 @@
   }
 
   function viewScore(id) {
-    if (!scorer && !token) return viewPin();
-    if (!id) return viewScoreList();
+    if (!scorer && !token) return viewJoin();
+    if (!id) return viewLobby();
     const m = S.matches.find(x => x.id === id);
-    if (!canScore(m)) return `<div class="card pad stack" style="max-width:420px;margin:30px auto;text-align:center"><b>This match isn't assigned to you</b><div class="hint">Ask the organiser to give you this match.</div><a class="btn sec" href="#/score">Back to my matches</a></div>`;
+    if (!canScore(m)) return `<div class="card pad stack" style="max-width:420px;margin:30px auto;text-align:center"><b>This match isn't assigned to you</b><div class="hint">Ask the organiser to give you this match.</div><a class="btn sec" href="#/score">Back to the lobby</a></div>`;
     return viewPad(m);
   }
 
-  function viewPin() {
+  function viewJoin() {
+    const me = JSON.parse(localStorage.getItem('tl_scorer_me') || '{}');
     return `<div class="pin-wrap">
       <div class="logo" style="width:52px;height:52px;border-radius:15px;margin:0 auto">${ic('pad')}</div>
-      <h2>Scorer login</h2><p class="hint">Enter the 4-digit PIN from the organiser</p>
-      <div class="pin-dots">${[0, 1, 2, 3].map(i => `<i class="${pinBuf.length > i ? 'on' : ''}"></i>`).join('')}</div>
-      <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-key="${n}">${n}</button>`).join('')}<span></span><button data-key="0">0</button><button data-key="del" aria-label="Delete">${ic('back')}</button></div>
+      <h2>Scorer lobby</h2><p class="hint">Helping score <b>${esc(S.tournament.name)}</b>? Enter your name and number. The organiser will give you a match.</p>
+      <form id="joinf" class="stack join-form" novalidate>
+        <label class="f">Your name<input class="in" name="name" value="${esc(me.name || '')}" autocomplete="name" maxlength="60" placeholder="e.g. Rahul Thomas"></label>
+        <label class="f">Phone / WhatsApp<input class="in" name="phone" type="tel" inputmode="tel" value="${esc(me.phone || '')}" autocomplete="tel" placeholder="+973 3xxx xxxx"></label>
+        <button class="btn green reg-submit" id="join-btn">${ic('arrow')}Join the lobby</button>
+      </form>
+      <p class="hint" style="margin-top:12px">Only the organiser sees your number.</p>
       <a href="#/" class="back-link" style="justify-content:center;width:100%">${ic('back', 'sm')}Back to site</a></div>`;
   }
 
-  function viewScoreList() {
-    const mine = S.matches.filter(m => (scorer && m.scorerId === scorer.id));
-    const order = m => (isLive(m) ? 0 : m.status === 'scheduled' ? 1 : 2);
-    mine.sort((a, b) => order(a) - order(b) || byKick(a, b));
-    return `<div class="admin-head"><h2>${scorer ? 'Hi ' + esc(scorer.name.split(' ')[0]) : 'Score pad'}</h2>
-        ${scorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Log out</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div>
-      <div class="hint" style="margin:-6px 2px 14px">${scorer ? 'Your matches. Tap one to start scoring.' : 'Open a match from Live control to score it.'}</div>
-      ${mine.map(m => `<a class="card sc-match" href="#/score/${m.id}">
-        <div class="hdr"><span>${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
-        <div class="row"><span class="side">${sideName(m, 'home')}</span><b>${isLive(m) || played(m) ? goals(m, 'home') : ''}</b></div>
-        <div class="row"><span class="side">${sideName(m, 'away')}</span><b>${isLive(m) || played(m) ? goals(m, 'away') : ''}</b></div></a>`).join('')
-        || (scorer ? '<div class="card"><div class="empty">No matches assigned to you yet.<br>Ask the organiser to assign you.</div></div>' : '')}`;
+  function lobbyCard(m, mine) {
+    const started = isLive(m) || played(m);
+    return `<${mine ? `a href="#/score/${m.id}"` : 'div'} class="card sc-match ${mine ? 'mine' : ''} ${isLive(m) ? 'is-live' : ''}">
+      <div class="hdr"><span>${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
+      <div class="row"><span class="side">${sideName(m, 'home')}</span><b>${started ? goals(m, 'home') : ''}</b></div>
+      <div class="row"><span class="side">${sideName(m, 'away')}</span><b>${started ? goals(m, 'away') : ''}</b></div>
+      ${mine ? `<span class="btn green score-go">${ic('pad')}${m.status === 'ft' ? 'Open' : isLive(m) ? 'Score this match' : 'Open score pad'}</span>` : ''}
+    </${mine ? 'a' : 'div'}>`;
+  }
+  function viewLobby() {
+    const asScorer = !!scorer;
+    const mine = asScorer ? S.matches.filter(m => m.scorerId === scorer.id && m.status !== 'ft').sort((a, b) => (isLive(b) - isLive(a)) || byKick(a, b))
+      : S.matches.filter(m => m.status !== 'ft').sort((a, b) => (isLive(b) - isLive(a)) || byKick(a, b)).slice(0, 8);
+    const done = asScorer ? S.matches.filter(m => m.scorerId === scorer.id && m.status === 'ft') : [];
+    const live = S.matches.filter(m => isLive(m) && !mine.includes(m)).sort(byKick);
+    const next = S.matches.filter(m => m.status === 'scheduled' && !mine.includes(m)).sort(byKick).slice(0, 6);
+    return `<div class="admin-head"><h2>${asScorer ? 'Hi ' + esc(scorer.name.split(' ')[0]) : 'Score pad'}</h2>
+        ${asScorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Leave lobby</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div>
+      ${asScorer && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b><br>Ask them to tap <b>Allow</b> next to your name. This screen updates by itself.</div></div>` : ''}
+      <div class="section"><div class="section-head"><h2>${asScorer ? 'Your match' : 'Open a match to score'}</h2></div>
+        ${mine.map(m => lobbyCard(m, true)).join('') || `<div class="card waiting"><span class="wait-dot"></span><div><b>Waiting for a match</b><div class="hint">Keep this screen open. When the organiser gives you a match it appears here and your phone buzzes.</div></div></div>`}</div>
+      ${live.length ? `<div class="section"><div class="section-head"><h2><span class="live-badge">LIVE</span> Happening now</h2></div>${live.map(m => lobbyCard(m, !asScorer)).join('')}</div>` : ''}
+      ${asScorer && next.length ? `<div class="section"><div class="section-head"><h2>Up next</h2></div>${next.map(m => lobbyCard(m, false)).join('')}</div>` : ''}
+      ${done.length ? `<div class="section"><div class="section-head"><h2>Matches you scored</h2></div>${done.map(m => lobbyCard(m, true)).join('')}</div>` : ''}`;
   }
 
   // On the pad a scorer gets only the controls the organiser allows; the organiser gets everything.
@@ -1271,8 +1334,9 @@
     const recent = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 6);
     const live = m.status === '1h' || m.status === '2h';
     return `<div class="pad">
+      ${scorer && m.scorerId === scorer.id && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b> You can't score until they tap Allow.</div></div>` : ''}
       <div class="pad-top">
-        <a href="#/score" class="pad-back" aria-label="Back">${ic('back')}</a>
+        <a href="#/score" class="pad-back" aria-label="Back to lobby">${ic('back')}</a>
         <div class="pad-meta">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
         <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       </div>
@@ -1284,7 +1348,7 @@
         <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
       </div>` : ''}
       ${anyPlayer ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
-      ${anyPlayer || can('corner') || can('offside') ? `<div class="pcols" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
+      ${anyPlayer || can('corner') || can('offside') ? `${m.status === 'scheduled' ? `<div class="prekick">${ic('lock', 'sm')}<span>${can('clock') ? 'Tap <b>Kick off</b> to start recording. Players unlock when the match starts.' : 'Players unlock when the organiser kicks off the match.'}</span></div>` : ''}<div class="pcols ${m.status === 'scheduled' ? 'locked' : ''}" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
       <div class="section" style="margin-top:18px"><div class="section-head"><h2>Recent</h2>${m.events.length > 6 ? `<span class="hint">${m.events.length} total</span>` : ''}</div>
         <div class="card">${recent.map(e => `<div class="ev-item"><span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
           <div class="grow"><b>${esc(EV_LABEL[e.type])}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(shortName(e.assist))})</span>` : ''}<div class="sm">${e.minute != null ? e.minute + "'" : ''}</div></div>
@@ -1362,23 +1426,27 @@
 
   function bindScore(id) {
     checkScorer();
-    // PIN keypad
-    document.querySelectorAll('[data-key]').forEach(b => b.onclick = async () => {
-      const k = b.dataset.key;
-      if (k === 'del') pinBuf = pinBuf.slice(0, -1); else if (pinBuf.length < 4) pinBuf += k;
-      buzz(8);
-      if (pinBuf.length === 4) {
-        const res = await fetch('/api/scorer/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pinBuf }) });
+    const jf = document.getElementById('joinf');
+    if (jf) jf.onsubmit = async e => {
+      e.preventDefault();
+      const name = jf.elements.namedItem('name').value.trim(), phone = jf.elements.namedItem('phone').value.trim();
+      jf.querySelectorAll('.err').forEach(x => x.classList.remove('err'));
+      if (name.length < 2) { jf.elements.namedItem('name').classList.add('err'); jf.elements.namedItem('name').focus(); return toast('Enter your name'); }
+      if (phone.replace(/\D/g, '').length < 7) { jf.elements.namedItem('phone').classList.add('err'); jf.elements.namedItem('phone').focus(); return toast('Enter your phone number'); }
+      const btn = document.getElementById('join-btn'); btn.disabled = true; btn.textContent = 'Joining…';
+      try {
+        const res = await fetch('/api/scorer/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, phone }) });
         const out = await res.json().catch(() => ({}));
-        pinBuf = '';
-        if (!res.ok) { toast(out.error || 'Wrong PIN'); if (res.status === 403) buzz([120]); buzz([60, 40, 60]); render(); document.querySelector('.pin-dots')?.classList.add('shake'); return; }
-        scorer = { token: out.token, ...out.scorer }; localStorage.setItem('tl_scorer', JSON.stringify(scorer));
-        toast('Welcome, ' + scorer.name.split(' ')[0]);
-      }
-      render();
-    });
+        if (!res.ok) { toast(out.error || 'Could not join'); btn.disabled = false; btn.innerHTML = ic('arrow') + 'Join the lobby'; return; }
+        localStorage.setItem('tl_scorer_me', JSON.stringify({ name, phone }));
+        scorer = { token: out.token, ...out.scorer, newDevice: false }; saveScorer();
+        myMatches = null; lastCheck = 0; await checkScorer(true); noticeAssignments();
+        toast('You\'re in the lobby, ' + scorer.name.split(' ')[0]);
+        render();
+      } catch { toast('No connection. Try again.'); btn.disabled = false; btn.innerHTML = ic('arrow') + 'Join the lobby'; }
+    };
     const lo = document.getElementById('sc-logout');
-    if (lo) lo.onclick = () => { scorer = null; localStorage.removeItem('tl_scorer'); render(); };
+    if (lo) lo.onclick = () => { if (!confirm('Leave the scorer lobby? You can rejoin, but the organiser may need to allow you again.')) return; scorer = null; myMatches = null; localStorage.removeItem('tl_scorer'); render(); };
     if (!id) return;
     const m = S.matches.find(x => x.id === id);
     if (!canScore(m)) return;
@@ -1389,7 +1457,8 @@
       padApi('setStatus', { id, status: s2 }).then(o => o && buzz(40));
     };
     document.querySelectorAll('[data-pside]').forEach(b => b.onclick = () => { padApi('setPossession', { id, side: b.dataset.pside }); buzz(10); });
-    document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
+    const notStarted = () => { if (S.matches.find(x => x.id === id)?.status !== 'scheduled') return false; buzz([60, 40, 60]); toast('Kick off the match first'); return true; };
+    document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { if (notStarted()) return; const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
     document.querySelectorAll('[data-undo-ev]').forEach(b => b.onclick = () => padApi('removeEvent', { id, eventId: b.dataset.undoEv }).then(o => o && toast('Deleted')));
 
     // Gestures on player tiles: tap = action sheet, double-tap = shot (keeper: save), hold = goal
@@ -1399,6 +1468,7 @@
     pad.addEventListener('contextmenu', e => { if (e.target.closest('.ptile')) e.preventDefault(); });
     pad.addEventListener('pointerdown', e => {
       const tile = e.target.closest('.ptile'); if (!tile) return;
+      if (notStarted()) return;
       clear();
       tile.classList.add('pressed');
       press = { tile, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => {
@@ -1467,13 +1537,15 @@
       openModal(`<h3>Set score</h3><form id="qs" class="stack"><div class="grid2">
         <label class="f">${nameFor(m, 'home')}<input class="in" type="number" min="0" name="home" value="${goals(m, 'home')}"></label>
         <label class="f">${nameFor(m, 'away')}<input class="in" type="number" min="0" name="away" value="${goals(m, 'away')}"></label></div>
-        <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" name="ft" ${m.status === 'ft' ? 'checked' : ''}> Mark as full time</label>
+        ${m.status === 'scheduled' ? '<div class="hint">This match hasn\'t kicked off. To enter a final result directly, keep <b>Mark as full time</b> ticked.</div>' : ''}
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" name="ft" ${m.status === 'ft' || m.status === 'scheduled' ? 'checked' : ''}> Mark as full time</label>
         <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save</button></div></form>`);
       document.getElementById('qs').onsubmit = async e => {
         e.preventDefault();
         const f = new FormData(e.target);
+        if (m.status === 'scheduled' && !f.get('ft')) return toast('Kick off the match first, or tick Full time');
+        if (f.get('ft') && m.status !== 'ft') await api('setStatus', { id: m.id, status: 'ft' }); // full time first, so the score is accepted
         await api('setScore', { id: m.id, home: f.get('home'), away: f.get('away') });
-        if (f.get('ft') && m.status !== 'ft') await api('setStatus', { id: m.id, status: 'ft' });
         closeModal(); toast('Score saved');
       };
     });

@@ -80,18 +80,14 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
     try { res.json((await store.read()).scorers); } catch (e) { fail(res, e); }
   });
 
-  // ---- Sideline scorers: 4-digit PIN, limited to the matches assigned to them
-  app.post('/api/scorer/login', async (req, res) => {
-    const ip = req.ip || 'unknown';
+  // ---- Sideline scorers: join the lobby with name + phone; score only matches the organiser assigns
+  app.post('/api/scorer/join', async (req, res) => {
+    const key = 'join:' + (req.ip || 'unknown');
     try {
-      if (await store.isLocked(ip)) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
-      const pin = String(req.body?.pin || '').trim();
-      const st = await store.read();
-      const sc = /^\d{4}$/.test(pin) && st.scorers.find(x => x.pin === pin);
-      if (!sc) { await store.failedPin(ip); return res.status(401).json({ error: 'Wrong PIN' }); }
-      await store.clearPin(ip);
-      if (sc.blocked) return res.status(403).json({ error: 'Your access was turned off by the organiser' });
-      await change(s => core.applyAction(s, 'touchScorer', { id: sc.id }, 'scorer'), { silent: true }).catch(() => {});
+      if (await store.isLocked(key)) return res.status(429).json({ error: 'Too many tries. Wait a few minutes.' });
+      await store.failedPin(key); // counts joins: 8 per 15 minutes per device
+      const { state, result } = await change(s => core.applyAction(s, 'joinLobby', { name: req.body?.name, phone: req.body?.phone }, 'scorer'));
+      const sc = state.scorers.find(x => x.id === result.id);
       res.json({ token: core.scorerToken(sc, ADMIN_TOKEN), scorer: { id: sc.id, name: sc.name } });
     } catch (e) { fail(res, e); }
   });
@@ -102,7 +98,7 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
       const sc = core.scorerFromToken(await store.read(), req.get('x-scorer-token'), ADMIN_TOKEN);
       if (!sc) return res.status(401).json({ error: 'You were logged out by the organiser' });
       await change(s => core.applyAction(s, 'touchScorer', { id: sc.id }, 'scorer'), { silent: true }).catch(() => {});
-      res.json({ id: sc.id, name: sc.name });
+      res.json({ id: sc.id, name: sc.name, newDevice: !!sc.newDevice });
     } catch (e) { fail(res, e); }
   });
 

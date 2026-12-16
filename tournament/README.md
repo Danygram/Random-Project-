@@ -27,14 +27,17 @@ Live football tournament site (Tournify-style) for one tournament. Viewers open 
 - **Manual timings:** generate fixtures with no kickoff times, then type each match's time and pitch straight into the fixtures list
 
 ## Sideline scoring (Score pad)
-One person per ground enters every action live from their phone.
+One volunteer per ground enters every action live from their phone.
 
 | Step | Who | What |
 |---|---|---|
-| 1 | Organiser | Admin › **Scorers** › add a person → gets a 4-digit PIN |
-| 2 | Organiser | Assign matches: "Give all matches on Pitch 1", or per match via **Scorer** in Live control |
-| 3 | Organiser | Tap **Send** → WhatsApp message with link + PIN |
-| 4 | Scorer | Opens `/#/score`, types PIN, sees only their matches |
+| 1 | Organiser | Admin › **Scorers** › copy or WhatsApp the scorer link (`/#/score`) |
+| 2 | Volunteer | Opens it, types **name + phone number**, waits in the **lobby** (sees live and upcoming matches) |
+| 3 | Organiser | Sees them appear live (Online, "Waiting for a match") → **Give a match** (or every match on a pitch) |
+| 4 | Volunteer | Phone buzzes "You've got a match" → **Score this match** |
+| 5 | Organiser | Can **take a match back**, **Kick out**, **Block**, or **Remove** at any time |
+
+Safety: joining with a number that's already in the lobby logs the old phone out, and the person can't score until the organiser taps **Allow** (so nobody can take over a match by typing someone's number). Phone numbers are never public. Events can only be recorded after **Kick off** (for everyone); the organiser can still correct events after full time.
 
 **On the pad (both teams' players as big tiles):**
 | Gesture | Records |

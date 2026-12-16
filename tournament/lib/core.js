@@ -29,7 +29,7 @@ function emptyState() {
     },
     teams: [],
     matches: [],
-    scorers: [], // { id, name, pin } — sideline data-entry people (never sent to the public)
+    scorers: [], // { id, name, phone, ver, blocked, newDevice, joinedAt, lastSeen } — sideline scorers (never sent to the public)
     updatedAt: Date.now(),
   };
 }
@@ -103,7 +103,7 @@ function newMatch(p = {}) {
 function migrate() {
   state.tournament = { ...emptyState().tournament, ...state.tournament };
   state.scorers ||= [];
-  for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; }
+  for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; sc.newDevice = !!sc.newDevice; sc.phone ||= ''; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
   for (const m of state.matches) { if (m.halfMinutes === undefined) m.halfMinutes = null; m.scorerId ||= null; m.poss ||= { home: 0, away: 0, side: null, since: null }; m.referee ||= ''; m.lineups ||= { home: null, away: null }; if (m.stats === undefined) m.stats = null; }
 }
@@ -196,12 +196,13 @@ function findScorer(id) {
   if (!sc) throw new Error('Scorer not found');
   return sc;
 }
-function newPin() {
-  const used = new Set((state?.scorers || []).map(x => x.pin));
-  let pin;
-  do pin = String(crypto.randomInt(0, 10000)).padStart(4, '0'); while (used.has(pin));
-  return pin;
+function cleanPhone(p) {
+  const d = String(p || '').replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+  if (d.replace(/\D/g, '').length < 7 || d.replace(/\D/g, '').length > 15) throw new HttpError(400, 'Enter a valid phone number');
+  return d;
 }
+// Same person whether or not they type the country code: compare the last 8 digits.
+const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-8);
 function stopPossession(m) {
   if (m.poss?.side && m.poss.since) m.poss[m.poss.side] += Date.now() - m.poss.since;
   if (m.poss) { m.poss.side = null; m.poss.since = null; }
@@ -272,26 +273,38 @@ const actions = {
     if (out.home.possession != null && out.away.possession == null) out.away.possession = Math.max(0, 100 - out.home.possession);
     m.stats = out;
   },
-  addScorer({ name }) {
+  // A volunteer joins the scorer lobby with name + phone. The phone number identifies them.
+  // Joining again with a number already in the lobby logs the old phone out, and if they have
+  // a match, they can't score until the organiser taps "Allow" (stops anyone taking over a match).
+  joinLobby({ name, phone }) {
     const n = scorerName(name);
-    if (state.scorers.some(x => x.name.toLowerCase() === n.toLowerCase())) throw new Error('A scorer with this name already exists');
-    state.scorers.push({ id: uid(), name: n, pin: newPin(), ver: 0, blocked: false });
+    const ph = cleanPhone(phone);
+    let sc = state.scorers.find(x => x.phone && phoneKey(x.phone) === phoneKey(ph));
+    if (sc) {
+      if (sc.blocked) throw new HttpError(403, 'Your access was turned off by the organiser');
+      sc.ver = (sc.ver || 0) + 1;
+      sc.name = n;
+      if (state.matches.some(m => m.scorerId === sc.id && m.status !== 'ft')) sc.newDevice = true;
+    } else {
+      if (state.scorers.length >= 60) throw new HttpError(429, 'The scorer lobby is full. Ask the organiser.');
+      sc = { id: uid(), name: n, phone: ph, ver: 0, blocked: false, newDevice: false, joinedAt: Date.now() };
+      state.scorers.push(sc);
+    }
+    sc.lastSeen = Date.now();
+    return { id: sc.id, name: sc.name, ver: sc.ver };
   },
-  updateScorer({ id, name, newPin: regen }) {
-    const sc = findScorer(id);
-    if (name !== undefined) sc.name = scorerName(name);
-    if (regen) { sc.pin = newPin(); sc.ver++; } // old PIN and open sessions stop working immediately
-  },
-  // Kick out: ends the scorer's session now; their next tap logs them out. PIN unchanged.
+  allowScorerDevice({ id }) { findScorer(id).newDevice = false; },
+  renameScorer({ id, name }) { findScorer(id).name = scorerName(name); },
   setScorerControls({ controls }) {
     const out = {};
     for (const k of SCORER_CONTROLS) out[k] = !!controls?.[k];
     state.tournament.scorerControls = out;
   },
   touchScorer({ id }) { const sc = state.scorers.find(x => x.id === id); if (sc) sc.lastSeen = Date.now(); },
-  kickScorer({ id }) { findScorer(id).ver++; },
-  kickAllScorers() { for (const sc of state.scorers) sc.ver++; },
-  // Block: kicks out and refuses the PIN until unblocked.
+  // Kick out: their next tap logs them out. They can rejoin, but must be allowed again before scoring.
+  kickScorer({ id }) { const sc = findScorer(id); sc.ver++; sc.newDevice = true; },
+  kickAllScorers() { for (const sc of state.scorers) { sc.ver++; sc.newDevice = true; } },
+  // Block: kicks out and refuses to let them rejoin until unblocked.
   blockScorer({ id, blocked }) { const sc = findScorer(id); sc.blocked = !!blocked; if (sc.blocked) sc.ver++; },
   deleteScorer({ id }) {
     state.scorers = state.scorers.filter(x => x.id !== id);
@@ -347,6 +360,7 @@ const actions = {
   addEvent({ id, event }, by = 'admin') {
     const m = findMatch(id);
     if (!EVENT_TYPES.includes(event.type) || !['home', 'away'].includes(event.side)) throw new Error('Bad event');
+    if (m.status === 'scheduled') throw new HttpError(409, 'Kick off the match first');
     const e = {
       id: uid(), type: event.type, side: event.side, player: clean(event.player),
       minute: event.minute === '' || event.minute == null ? currentMinute(m) : +event.minute, by, at: Date.now(),
@@ -364,6 +378,7 @@ const actions = {
   setPossession({ id, side }) {
     const m = findMatch(id);
     if (side && !['home', 'away'].includes(side)) throw new Error('Bad side');
+    if (side && m.status !== '1h' && m.status !== '2h') throw new HttpError(409, 'Possession can only be tracked while the ball is in play');
     const was = m.poss.side;
     stopPossession(m);
     if (side && side !== was) { m.poss.side = side; m.poss.since = Date.now(); }
@@ -375,6 +390,7 @@ const actions = {
   setScore({ id, home, away }) {
     // Quick score entry: add or remove unnamed goals until the totals match.
     const m = findMatch(id);
+    if (m.status === 'scheduled') throw new HttpError(409, 'Kick off the match first (or mark it full time)');
     for (const [side, target] of [['home', +home], ['away', +away]]) {
       if (!(target >= 0)) continue;
       let cur = m.events.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side).length;
@@ -442,6 +458,7 @@ function applyScorerAction(s, sc, type, payload) {
   return run(s, () => {
     if (!SCORER_ACTIONS.includes(type)) throw new HttpError(403, 'Not allowed');
     const m = state.matches.find(x => x.id === payload.id);
+    if (sc.newDevice) throw new HttpError(403, 'Waiting for the organiser to allow this phone');
     if (!m || m.scorerId !== sc.id) throw new HttpError(403, 'This match is not assigned to you');
     if (!scorerMayDo(type, payload, m)) throw new HttpError(403, 'The organiser has turned this control off');
     const live = state.scorers.find(x => x.id === sc.id);
@@ -453,10 +470,10 @@ function applyScorerAction(s, sc, type, payload) {
 function migrateState(s) { return run(s, () => migrate()).state; }
 function newDemoState() { return demoState(); }
 
-// The public never sees scorer names or PINs.
+// The public never sees scorer names or phone numbers.
 const publicState = s => ({ ...s, scorers: undefined });
 
-const scorerToken = (sc, secret) => crypto.createHmac('sha256', secret).update(`scorer:${sc.id}:${sc.pin}:${sc.ver || 0}`).digest('hex');
+const scorerToken = (sc, secret) => crypto.createHmac('sha256', secret).update(`scorer:${sc.id}:${sc.ver || 0}`).digest('hex');
 function scorerFromToken(s, token, secret) {
   const t = String(token || '');
   return (t && s.scorers.find(sc => {
