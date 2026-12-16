@@ -388,7 +388,10 @@
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
     return { name: parts[0] || 'home', id: parts[1] };
   }
-  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+  window.addEventListener('hashchange', () => {
+    const md = document.getElementById('modal'); if (md && !md.classList.contains('hidden')) closeModal(); // leaving a screen closes its pop-up
+    window.scrollTo(0, 0); render();
+  });
 
   const NAV = [
     ['home', 'home', 'Home'], ['matches', 'calendar', 'Matches'], ['standings', 'table', 'Table'], ['bracket', 'trophy', 'Bracket'], ['stats', 'chart', 'Stats'],
@@ -1299,7 +1302,7 @@
       }
     } finally { flushing = false; }
     if (!stillOffline && (sent || rejected)) {
-      buzz([30, 30, 30]);
+      alertUser([30, 30, 30], 1);
       await fresh(); render(); // update first, so this message is the one that stays on screen
       toast(rejected ? `Back online · ${sent} sent, ${rejected} not accepted (the match changed while you had no signal)` : `Back online · ${sent} saved action${sent === 1 ? '' : 's'} sent`);
     }
@@ -1339,7 +1342,7 @@
       if (res.status === 401) return kickedOut(out.error);
       if (res.ok && !!out.newDevice !== !!scorer.newDevice) {
         scorer.newDevice = !!out.newDevice; saveScorer();
-        if (!scorer.newDevice) { buzz([40, 40, 40]); toast('The organiser let you in. You can score now.'); }
+        if (!scorer.newDevice) { alertUser([40, 40, 40], 2); toast('The organiser let you in. You can score now.'); }
         render();
       }
     } catch {}
@@ -1354,15 +1357,58 @@
       const added = now.filter(id => !myMatches.includes(id));
       if (added.length) {
         const m = S.matches.find(x => x.id === added[0]);
-        buzz([60, 60, 60, 60, 120]);
+        alertUser([60, 60, 60, 60, 120], 3);
         toast(`You've got a match: ${team(m.home)?.name || m.homeLabel || 'TBD'} v ${team(m.away)?.name || m.awayLabel || 'TBD'}`);
       }
       const removed = myMatches.filter(id => !now.includes(id) && S.matches.find(x => x.id === id)?.status !== 'ft');
-      if (removed.length) { buzz([200]); toast('The organiser took a match back'); }
+      if (removed.length) { alertUser([200], 1); toast('The organiser took a match back'); }
     }
     myMatches = now;
   }
-  const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
+  // ---- Feedback ---------------------------------------------------------------------
+  // Android: real vibration. iPhone: Safari doesn't let websites vibrate, so taps get a light
+  // haptic tick (iOS 18 switch-control trick, only works straight from a tap). Important alerts
+  // also beep and flash the screen so they're noticed on every phone.
+  const canVibrate = typeof navigator.vibrate === 'function';
+  let hapticEl = null;
+  function iosHaptic() {
+    try {
+      if (!hapticEl) {
+        hapticEl = document.createElement('label'); hapticEl.setAttribute('aria-hidden', 'true');
+        hapticEl.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+        const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+        hapticEl.appendChild(i); document.body.appendChild(hapticEl);
+      }
+      hapticEl.click();
+    } catch {}
+  }
+  const buzz = ms => { try { if (canVibrate) navigator.vibrate(ms); else iosHaptic(); } catch {} };
+  let audioCtx = null;
+  const soundOn = () => localStorage.getItem('tl_sound') !== 'off';
+  function unlockAudio() { // browsers only allow sound after the first tap
+    try {
+      if (!audioCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; audioCtx = new AC(); }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch {}
+  }
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  function beep(times = 2) {
+    if (!audioCtx || !soundOn()) return;
+    try {
+      const t0 = audioCtx.currentTime;
+      for (let i = 0; i < times; i++) {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = t0 + i * 0.22;
+        o.type = 'sine'; o.frequency.value = 880 + i * 220;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.18);
+      }
+    } catch {}
+  }
+  function alertUser(pattern, beeps = 2) {
+    buzz(pattern); beep(beeps);
+    document.body.classList.remove('alert-flash'); void document.body.offsetWidth; document.body.classList.add('alert-flash');
+    setTimeout(() => document.body.classList.remove('alert-flash'), 1300);
+  }
 
   function padPlayers(m, side) {
     const t = team(m[side]); if (!t) return [];
@@ -1421,7 +1467,8 @@
     const live = S.matches.filter(m => isLive(m) && !mine.includes(m)).sort(byKick);
     const next = S.matches.filter(m => m.status === 'scheduled' && !mine.includes(m)).sort(byKick).slice(0, 6);
     return `<div class="admin-head"><h2>${asScorer ? 'Hi ' + esc(scorer.name.split(' ')[0]) : 'Score pad'}</h2>
-        ${asScorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Leave lobby</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div>
+        <div style="display:flex;gap:6px"><button class="btn ghost sm" id="sound-tog" aria-label="Alert sound">${ic(soundOn() ? 'radio' : 'x')}<span>${soundOn() ? 'Sound on' : 'Sound off'}</span></button>
+        ${asScorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Leave lobby</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div></div>
       ${offlineBar()}
       ${asScorer && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b><br>Ask them to tap <b>Allow</b> next to your name. This screen updates by itself.</div></div>` : ''}
       <div class="section"><div class="section-head"><h2>${asScorer ? 'Your match' : 'Open a match to score'}</h2></div>
@@ -1433,7 +1480,9 @@
 
   // On the pad a scorer gets only the controls the organiser allows; the organiser gets everything.
   const ruleAllows = k => !(k === 'offside' && S.tournament.offsides === false); // tournament rules beat everything
-  const padCan = (m, k) => ruleAllows(k) && ((scorer && m.scorerId === scorer.id) ? allowsFor(m, k) : true);
+  // The match's scoring mode shapes the pad for everyone on it (organiser included):
+  // Lite = clock + GOAL only. In Professional, scorers get what Scorer settings allow; the organiser gets everything.
+  const padCan = (m, k) => ruleAllows(k) && (modeOf(m) === 'lite' ? LITE.includes(k) : ((scorer && m.scorerId === scorer.id) ? orgAllows(k) : true));
   const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
   const TILE_ACTS = ['shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red']; // goals go through the team GOAL button
   function viewPad(m) {
@@ -1463,7 +1512,7 @@
       ${scorer && m.scorerId === scorer.id && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b> You can't score until they tap Allow.</div></div>` : ''}
       <div class="pad-top">
         <a href="#/score" class="pad-back" aria-label="Back to lobby">${ic('back')}</a>
-        <div class="pad-meta">${scorer && m.scorerId === scorer.id ? `<span class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))}</span> ` : ''}${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
+        <div class="pad-meta"><span class="mode-tag ${modeOf(m)}">${modeName(modeOf(m))}</span>${token && !(scorer && m.scorerId === scorer.id) ? `<button class="pad-switch" data-padmode="${modeOf(m) === 'lite' ? 'pro' : 'lite'}">Switch to ${modeOf(m) === 'lite' ? 'Professional' : 'Lite'}</button>` : ''} ${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</div>
         <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       </div>
       <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
@@ -1601,6 +1650,8 @@
         render();
       } catch { toast('No connection. Try again.'); btn.disabled = false; btn.innerHTML = ic('arrow') + 'Join the lobby'; }
     };
+    const stg = document.getElementById('sound-tog');
+    if (stg) stg.onclick = () => { localStorage.setItem('tl_sound', soundOn() ? 'off' : 'on'); unlockAudio(); if (soundOn()) { beep(1); buzz(30); } render(); };
     const lo = document.getElementById('sc-logout');
     if (lo) lo.onclick = () => { if (!confirm('Leave the scorer lobby? You can rejoin, but the organiser may need to allow you again.')) return; scorer = null; myMatches = null; localStorage.removeItem('tl_scorer'); render(); };
     if (!id) return;
@@ -1612,6 +1663,8 @@
       if (s2 === 'ft' && !confirm('End the match? (Full time)')) return;
       padApi('setStatus', { id, status: s2 }).then(o => o && buzz(40));
     };
+    const pm = document.querySelector('[data-padmode]');
+    if (pm) pm.onclick = async () => { await api('setMatchMode', { id, mode: pm.dataset.padmode }); toast(`This match: ${modeName(pm.dataset.padmode)} scoring`); };
     document.querySelectorAll('[data-pside]').forEach(b => b.onclick = () => { padApi('setPossession', { id, side: b.dataset.pside }); buzz(10); });
     const notStarted = () => { if (S.matches.find(x => x.id === id)?.status !== 'scheduled') return false; buzz([60, 40, 60]); toast('Kick off the match first'); return true; };
     document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { if (notStarted()) return; const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
@@ -1691,7 +1744,7 @@
       <div class="pa-btns">${btn('home')}${btn('away')}</div>
       <button class="btn ghost" id="pa-dismiss">Game hasn't restarted yet</button></div>`;
     el.classList.remove('hidden');
-    buzz([200, 100, 200]);
+    alertUser([200, 100, 200], 3);
     el.querySelectorAll('[data-pa-side]').forEach(b => b.onclick = () => { hidePossAlert(); padApi('setPossession', { id: m.id, side: b.dataset.paSide }); });
     el.querySelector('#pa-dismiss').onclick = () => { possSnooze[m.id] = Date.now() + 10000; hidePossAlert(); };
   }, 1000);
