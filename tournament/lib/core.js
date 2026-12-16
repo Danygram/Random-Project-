@@ -206,10 +206,20 @@ function cleanPhone(p) {
 }
 // Same person whether or not they type the country code: compare the last 8 digits.
 const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-8);
+// Stop the possession clock: nobody has the ball. `stoppedAt` lets the score pad remind the
+// scorer to give possession again once play restarts.
 function stopPossession(m) {
   if (m.poss?.side && m.poss.since) m.poss[m.poss.side] += Date.now() - m.poss.since;
-  if (m.poss) { m.poss.side = null; m.poss.since = null; }
+  if (m.poss) { m.poss.side = null; m.poss.since = null; m.poss.stoppedAt = Date.now(); }
 }
+function givePossession(m, side) {
+  stopPossession(m);
+  m.poss.side = side; m.poss.since = Date.now(); m.poss.stoppedAt = null;
+}
+// Events that stop play: the ball is dead until the scorer gives possession again.
+const DEAD_BALL = ['foul', 'yellow', 'red', 'corner', 'offside', 'shot_off', 'goal', 'og'];
+// Events that win the ball: possession moves to that team (only if possession is being tracked).
+const WINS_BALL = ['interception', 'tackle'];
 const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', 'offsides', 'saves', 'passes', 'interceptions', 'tackles'];
 const cleanFormation = f => (String(f || '').match(/\d+/g) || []).slice(0, 6).join('-') || '';
 const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch', 'referee'];
@@ -356,6 +366,7 @@ const actions = {
     if (status !== '1h' && status !== '2h') stopPossession(m);
     // Back to "not started" = undo the match everywhere: its goals, cards and stats are removed.
     if (status === 'scheduled') { m.poss = { home: 0, away: 0, side: null, since: null }; m.events = []; m.stats = null; m.penalties = null; }
+    if (status === '1h' || status === '2h') { stopPossession(m); } // play starts: waiting for first possession
     if (status === '1h') { m.clockStart = Date.now(); m.clockOffset = 0; }
     else if (status === '2h') { m.clockStart = Date.now(); m.clockOffset = half; }
     else m.clockStart = null;
@@ -372,6 +383,12 @@ const actions = {
     if (event.playerId) e.playerId = clean(event.playerId);
     if (event.type === 'goal' && clean(event.assist)) { e.assist = clean(event.assist); if (event.assistId) e.assistId = clean(event.assistId); }
     m.events.push(e);
+    const live = m.status === '1h' || m.status === '2h';
+    const tracking = m.poss && (m.poss.side || m.poss.home + m.poss.away > 0);
+    if (live && tracking) {
+      if (DEAD_BALL.includes(e.type)) stopPossession(m);
+      else if (WINS_BALL.includes(e.type)) givePossession(m, e.side);
+    }
     return { eventId: e.id };
   },
   setAssist({ id, eventId, assist, assistId }) {
@@ -384,8 +401,8 @@ const actions = {
     if (side && !['home', 'away'].includes(side)) throw new Error('Bad side');
     if (side && m.status !== '1h' && m.status !== '2h') throw new HttpError(409, 'Possession can only be tracked while the ball is in play');
     const was = m.poss.side;
-    stopPossession(m);
-    if (side && side !== was) { m.poss.side = side; m.poss.since = Date.now(); }
+    if (side && side !== was) givePossession(m, side);
+    else stopPossession(m); // tapping the team that has the ball again = ball dead / paused
   },
   removeEvent({ id, eventId }) {
     const m = findMatch(id);

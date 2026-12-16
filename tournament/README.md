@@ -42,9 +42,11 @@ Safety: joining with a number that's already in the lobby logs the old phone out
 **On the pad (both teams' players as big tiles):**
 | Gesture | Records |
 |---|---|
-| **Hold a team's GOAL button 3 s** | Goal for that team → pick who scored (or **Own goal** → which opponent) → who assisted. A short press does nothing |
-| Tap a player | Action menu: shot, shot on target, save, interception, tackle, foul, cards |
-| Double-tap a player | Shot (on a goalkeeper: Save) |
+| **Hold a team's GOAL button 2 s** | Goal for that team → pick who scored (or **Own goal** → which opponent) → who assisted |
+| **Hold a player ½ s** | Action menu: shot, shot on target, save, interception, tackle, foul, cards |
+| Quick taps | Do nothing (no accidental entries) |
+
+**Possession:** foul, card, corner, offside, missed shot, goal and own goal stop possession (dead ball); interception and tackle hand it to that team. If the ball is in play with nobody in possession for 20 s, the phone vibrates and asks who has it ("Game hasn't restarted yet" snoozes 10 s).
 | Team buttons | Corner, Offside |
 | "Who has the ball?" | Possession clock → possession % |
 

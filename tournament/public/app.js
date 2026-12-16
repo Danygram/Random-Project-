@@ -1074,8 +1074,8 @@
     const on = k => orgAllows(k);
     if (!PLAYER_ACTS.some(on)) return on('possession') ? '\n\nTap the team that has the ball to track possession.' : '';
     const lines = [];
-    if (on('goal') || on('og')) lines.push("Goal = hold the team's GOAL button for 3 seconds");
-    if (TILE_ACTS.some(on)) lines.push('Tap a player = actions');
+    if (on('goal') || on('og')) lines.push("Goal = hold the team's GOAL button for 2 seconds");
+    if (TILE_ACTS.some(on)) lines.push('Player action = hold the player for half a second');
     const d = [on('shot_off') && 'shot', on('save') && 'keeper: save'].filter(Boolean).join(', ');
     if (d) lines.push('Double-tap = ' + d);
     if (on('possession')) lines.push('Tap a team under "Who has the ball?" for possession');
@@ -1324,7 +1324,6 @@
   const padCan = (m, k) => (scorer && m.scorerId === scorer.id) ? orgAllows(k) : true;
   const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
   const TILE_ACTS = ['shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red']; // goals go through the team GOAL button
-  const dblAction = (m, gk) => gk ? (padCan(m, 'save') ? 'save' : null) : (padCan(m, 'shot_off') ? 'shot_off' : null);
   function viewPad(m) {
     const can = k => padCan(m, k);
     const anyPlayer = TILE_ACTS.some(can);
@@ -1338,7 +1337,7 @@
       const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
       return `<div class="pcol">
         <div class="pcol-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
-        ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="--c:${esc(t?.color || '#0d6142')}" aria-label="Hold 3 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 3 s</small></span></button>` : ''}
+        ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="--c:${esc(t?.color || '#0d6142')}" aria-label="Hold 2 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 2 s</small></span></button>` : ''}
         ${anyPlayer ? `${starters.map(tile).join('')}
         ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
         <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>` : ''}
@@ -1372,12 +1371,11 @@
 
   function gestureHelp(m) {
     const can = k => padCan(m, k), out = [];
-    if (can('goal') || can('og')) out.push(['Hold GOAL 3 s', 'goal for that team']);
-    if (TILE_ACTS.some(can)) out.push(['Tap a player', 'actions']);
-    const d = [can('shot_off') && 'shot', can('save') && 'keeper: save'].filter(Boolean).join(' · ');
-    if (d) out.push(['Double-tap', d]);
+    if (can('goal') || can('og')) out.push(['Hold GOAL 2 s', 'goal']);
+    if (TILE_ACTS.some(can)) out.push(['Hold a player ½ s', 'shot, save, foul, card…']);
     return out;
   }
+
 
 
   // Undo toast with an action button
@@ -1451,7 +1449,7 @@
     ];
     if (gk) acts.unshift(acts.splice(2, 1)[0]);
     const shown = acts.filter(([t]) => padCan(m, t));
-    if (!shown.length) { if (padCan(m, 'goal')) toast('To record a goal, hold the GOAL button for 3 seconds'); return; }
+    if (!shown.length) { if (padCan(m, 'goal')) toast('To record a goal, hold the GOAL button for 2 seconds'); return; }
     openModal(`<div class="sheet-head"><span class="no" style="background:${esc(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
         <div><h3 style="margin:0">${esc(tile.dataset.name || 'Other player')}</h3><div class="hint">${esc(team(m[side])?.name || '')}</div></div></div>
       <div class="act-grid">${shown.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
@@ -1500,56 +1498,84 @@
     document.querySelectorAll('[data-tact]').forEach(b => b.onclick = () => { if (notStarted()) return; const [t, sd] = b.dataset.tact.split('|'); record(id, sd, t, null); });
     document.querySelectorAll('[data-undo-ev]').forEach(b => b.onclick = () => padApi('removeEvent', { id, eventId: b.dataset.undoEv }).then(o => o && toast('Deleted')));
 
-    // GOAL: hold the team's GOAL button for 3 seconds (a quick tap does nothing, so no accidental goals)
+    // GOAL: hold the team's GOAL button for 2 seconds (a quick tap does nothing, so no accidental goals)
     document.querySelectorAll('[data-goalhold]').forEach(btn => {
       let timer = null, started = 0;
       const stop = (showHint) => {
         if (!timer) return;
         clearTimeout(timer); timer = null; btn.classList.remove('holding');
-        if (showHint && Date.now() - started > 120) toast('Keep holding GOAL for 3 seconds');
+        if (showHint && Date.now() - started > 120) toast('Keep holding GOAL for 2 seconds');
       };
       btn.addEventListener('contextmenu', e => e.preventDefault());
       btn.addEventListener('pointerdown', e => {
         e.preventDefault();
         if (notStarted()) return;
         started = Date.now(); btn.classList.add('holding'); buzz(10);
-        timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); }, 3000);
+        timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); }, 2000);
       });
       btn.addEventListener('pointerup', () => stop(true));
       btn.addEventListener('pointerleave', () => stop(false));
       btn.addEventListener('pointercancel', () => stop(false));
     });
 
-    // Gestures on player tiles: tap = action sheet, double-tap = shot (keeper: save)
+    // Player actions: press and hold a player for half a second (a quick tap does nothing → no accidents)
     const pad = document.getElementById('pcols');
-    let press = null, last = { key: null, t: 0 }, tapTimer = null;
-    const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('pressed'); } press = null; };
+    if (!pad) return;
+    let press = null;
+    const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('holding'); } press = null; };
     pad.addEventListener('contextmenu', e => { if (e.target.closest('.ptile')) e.preventDefault(); });
     pad.addEventListener('pointerdown', e => {
       const tile = e.target.closest('.ptile'); if (!tile) return;
       if (notStarted()) return;
       clear();
-      tile.classList.add('pressed');
-      press = { tile, x: e.clientX, y: e.clientY, long: false, timer: null };
+      tile.classList.add('holding');
+      press = { tile, x: e.clientX, y: e.clientY, fired: false, at: Date.now(), timer: setTimeout(() => {
+        if (!press) return;
+        press.fired = true; tile.classList.remove('holding'); tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 400);
+        buzz(15); actionSheet(id, tile);
+      }, 500) };
     });
-    pad.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); });
+    pad.addEventListener('pointermove', e => { if (press && !press.fired && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); }); // scrolling, not pressing
     pad.addEventListener('pointercancel', clear);
     pad.addEventListener('pointerup', () => {
       if (!press) return;
-      const { tile, long } = press; clear();
-      if (long) return;
-      const key = tile.dataset.side + tile.dataset.pid, now = Date.now();
-      if (last.key === key && now - last.t < 320) {
-        clearTimeout(tapTimer); last = { key: null, t: 0 };
-        tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 400);
-        const dbl = dblAction(m, !!tile.dataset.gk);
-        if (dbl) record(id, tile.dataset.side, dbl, tile); else actionSheet(id, tile);
-      } else {
-        last = { key, t: now };
-        tapTimer = setTimeout(() => { last = { key: null, t: 0 }; actionSheet(id, tile); }, 320);
-      }
+      const quick = !press.fired && Date.now() - press.at < 500;
+      clear();
+      if (quick) toast('Hold the player for half a second');
     });
   }
+
+  // Possession reminder: ball in play but nobody has it for 20 s → buzz + note.
+  // "Game hasn't restarted yet" snoozes it for 10 s, then it comes back if still unassigned.
+  const possSnooze = {};
+  let possAlertFor = null;
+  const possAlertEl = () => {
+    let el = document.getElementById('poss-alert');
+    if (!el) { el = document.createElement('div'); el.id = 'poss-alert'; el.className = 'poss-alert hidden'; el.setAttribute('role', 'alertdialog'); document.body.appendChild(el); }
+    return el;
+  };
+  const hidePossAlert = () => { possAlertEl().classList.add('hidden'); possAlertFor = null; };
+  setInterval(() => {
+    const r = route();
+    const m = S && r.name === 'score' && r.id ? S.matches.find(x => x.id === r.id) : null;
+    const live = m && (m.status === '1h' || m.status === '2h');
+    const blocked = m && scorer && m.scorerId === scorer.id && scorer.newDevice;
+    if (!m || !live || blocked || !canScore(m) || !padCan(m, 'possession') || m.poss?.side) { if (possAlertFor) hidePossAlert(); return; }
+    const idle = Date.now() - (m.poss?.stoppedAt || m.clockStart || Date.now());
+    const modalOpen = !document.getElementById('modal').classList.contains('hidden');
+    if (modalOpen) { if (possAlertFor) hidePossAlert(); return; } // don't cover a menu the scorer is using
+    if (idle < 20000 || Date.now() < (possSnooze[m.id] || 0) || possAlertFor === m.id) return;
+    possAlertFor = m.id;
+    const el = possAlertEl();
+    const btn = sd => `<button class="pa-team" data-pa-side="${sd}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}">${esc(team(m[sd])?.name || sd)}</button>`;
+    el.innerHTML = `<div class="pa-box"><div class="pa-head">${ic('alert')}<div><b>Possession to be assigned</b><span>Nobody has had the ball for ${Math.round(idle / 1000)} s. Who has it now?</span></div></div>
+      <div class="pa-btns">${btn('home')}${btn('away')}</div>
+      <button class="btn ghost" id="pa-dismiss">Game hasn't restarted yet</button></div>`;
+    el.classList.remove('hidden');
+    buzz([200, 100, 200]);
+    el.querySelectorAll('[data-pa-side]').forEach(b => b.onclick = () => { hidePossAlert(); padApi('setPossession', { id: m.id, side: b.dataset.paSide }); });
+    el.querySelector('#pa-dismiss').onclick = () => { possSnooze[m.id] = Date.now() + 10000; hidePossAlert(); };
+  }, 1000);
 
   // live possession % on the pad
   setInterval(() => {

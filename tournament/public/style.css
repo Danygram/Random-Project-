@@ -697,3 +697,21 @@ body.scorer-mode .toast, body.modal-open .toast { bottom: auto; top: calc(12px +
 .goal-hold .gh-txt .ic { width: 20px; height: 20px; }
 .goal-hold.holding .gh-txt { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 .pcols.locked .goal-hold { opacity: .45; }
+
+/* Player tiles: hold ½ s (fills up) */
+.ptile { position: relative; overflow: hidden; }
+.ptile::after { content: ""; position: absolute; left: 0; bottom: 0; height: 4px; width: 0; background: var(--g-600); }
+.ptile.holding::after { width: 100%; transition: width .5s linear; }
+.ptile.holding { transform: scale(.98); background: var(--g-50); }
+.goal-hold.holding .gh-fill { transition: width 2s linear; }
+
+/* Possession reminder */
+.poss-alert { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(4,36,26,.25)); animation: rise .2s ease; }
+.pa-box { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 20px; box-shadow: var(--shadow-lg); border: 2px solid #f59e0b; padding: 14px; }
+.pa-head { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+.pa-head .ic { width: 22px; height: 22px; color: #b45309; flex: none; margin-top: 1px; }
+.pa-head b { display: block; font-size: 16px; }
+.pa-head span { font-size: 13px; color: var(--muted); }
+.pa-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.pa-team { min-height: 52px; border-radius: 14px; border: 2px solid var(--c); background: var(--c); color: #fff; font-weight: 800; font-size: 15px; text-shadow: 0 1px 2px rgba(0,0,0,.3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; }
+.pa-box #pa-dismiss { width: 100%; }
