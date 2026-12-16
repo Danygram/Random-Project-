@@ -609,17 +609,41 @@
   }
 
   // ------------------------------------------------------------------ gallery
-  // Home page photo reel: every photo glides past on a loop. The loop position is worked out
-  // from the clock, so a live-score refresh redraws it without jumping back to the start.
+  // Home page photo reel: every photo glides past on a loop, driven from script (not CSS animation,
+  // which iPhones stop under Reduce Motion or leave paused after a tap). People can also swipe it;
+  // it carries on by itself a moment after they let go. The position lives here, so a live-score
+  // redraw continues from the same place.
+  let reelPos = 0, reelHold = 0, reelLast = 0;
+  const REEL_SPEED = 0.04; // px per ms, about one photo every 8 s
+  (function reelTick(t) {
+    const el = document.querySelector('.reel.moving');
+    if (el && document.visibilityState === 'visible') {
+      const half = el.scrollWidth / 2, dt = Math.min(50, t - (reelLast || t));
+      if (half > el.clientWidth / 2) {
+        if (Date.now() > reelHold) { reelPos = (reelPos + dt * REEL_SPEED) % half; if (Math.abs(el.scrollLeft - reelPos) >= 0.5) el.scrollLeft = reelPos; }
+        else { reelPos = el.scrollLeft; if (reelPos >= half) { reelPos -= half; el.scrollLeft = reelPos; } }
+      }
+    }
+    reelLast = t; requestAnimationFrame(reelTick);
+  })(0);
+  function bindReel() {
+    const el = $app.querySelector('.reel.moving'); if (!el) return;
+    el.scrollLeft = reelPos;
+    const hold = ms => () => { reelHold = ms === Infinity ? Infinity : Date.now() + ms; };
+    el.addEventListener('touchstart', hold(Infinity), { passive: true });
+    el.addEventListener('touchend', hold(1800), { passive: true });
+    el.addEventListener('touchcancel', hold(1800), { passive: true });
+    el.addEventListener('scroll', () => { if (reelHold !== Infinity && Date.now() < reelHold) reelHold = Date.now() + 1200; }, { passive: true }); // momentum after a swipe
+    el.addEventListener('wheel', hold(1500), { passive: true });
+    if (matchMedia('(hover: hover)').matches) { el.addEventListener('mouseenter', hold(Infinity)); el.addEventListener('mouseleave', hold(300)); }
+  }
   function photoReel() {
     const all = (S.gallery || []).slice(0, 30);
     if (!all.length) return '';
     const card = (ph, dup) => `<a href="#/gallery/${ph.id}" class="reel-card"${dup ? ' aria-hidden="true" tabindex="-1"' : ''}><img loading="${dup ? 'lazy' : 'eager'}" src="${imgUrl(ph, true)}" alt="${dup ? '' : esc(ph.caption || 'Photo')}">${ph.caption || ph.tag ? `<span class="reel-cap">${ph.tag ? `<em>${esc(ph.tag)}</em>` : ''}${esc(ph.caption || '')}</span>` : ''}</a>`;
     const moving = all.length > 1;
-    const dur = Math.max(18, all.length * 5); // about 5 s per photo
-    const delay = -((Date.now() / 1000) % dur).toFixed(2);
     return `<section class="section"><div class="section-head"><h2>Photos</h2><a href="#/gallery">See all ${S.gallery.length}${ic('arrow')}</a></div>
-      <div class="reel${moving ? ' moving' : ''}"><div class="reel-track" style="--dur:${dur}s;animation-delay:${delay}s">${all.map(ph => card(ph)).join('')}${moving ? all.map(ph => card(ph, true)).join('') : ''}</div></div></section>`;
+      <div class="reel${moving ? ' moving' : ''}"><div class="reel-track">${all.map(ph => card(ph)).join('')}${moving ? all.map(ph => card(ph, true)).join('') : ''}</div></div></section>`;
   }
   const imgUrl = (ph, thumb) => `/api/gallery/img/${ph.id}${thumb ? '_t' : ''}`;
   let galFilter = '';
@@ -1941,6 +1965,7 @@
     $app.querySelectorAll('[data-share]').forEach(b => b.onclick = () => share(b.dataset.share));
     $app.querySelectorAll('[data-photo]').forEach(b => b.onclick = () => openLightbox(b.dataset.photo));
     $app.querySelectorAll('[data-galf]').forEach(b => b.onclick = () => { galFilter = b.dataset.galf; render(); });
+    bindReel();
     if (r.name !== 'admin') return;
 
     const login = document.getElementById('login');
