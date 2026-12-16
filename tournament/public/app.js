@@ -371,7 +371,7 @@
 
   function standingsTable(g, compact = false) {
     const rows = standings(g);
-    return `<div class="card"><div class="card-title"><span class="grp">${esc(g)}</span>Group ${esc(g)}</div><div class="table-wrap"><table class="std">
+    return `<div class="card${compact === 'mini' ? ' std-mini' : ''}"><div class="card-title"><span class="grp">${esc(g)}</span>Group ${esc(g)}</div><div class="table-wrap"><table class="std">
       <thead><tr><th>#</th><th class="team">Team</th><th>P</th>${compact ? '' : '<th class="hide-sm">W</th><th class="hide-sm">D</th><th class="hide-sm">L</th><th class="hide-sm">GF</th><th class="hide-sm">GA</th>'}<th>GD</th><th>Pts</th>${compact ? '' : '<th class="hide-sm">Form</th>'}</tr></thead>
       <tbody>${rows.map((r, i) => `<tr class="${i < 2 ? 'q' : ''}">
         <td class="pos">${i + 1}</td>
@@ -434,8 +434,7 @@
   function viewHome() {
     const T = S.tournament;
     const live = S.matches.filter(isLive).sort(byKick);
-    const upcoming = S.matches.filter(m => m.status === 'scheduled').sort(byKick).slice(0, 5);
-    const results = S.matches.filter(played).sort(byKick).reverse().slice(0, 5);
+    const upcoming = homeLists().upcoming, results = homeLists().results;
     const totalGoals = S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
     return `
       <section class="hero">
@@ -454,20 +453,37 @@
           <div class="stat"><b>${totalGoals}</b><span>Goals</span></div>
         </div>
       </section>
+      ${T.announcement ? `<div class="announce">${ic('megaphone')}<div>${esc(T.announcement)}</div></div>` : ''}
       ${live.length ? `<section class="section" id="live"><div class="section-head"><h2><span class="live-badge">LIVE</span> Now playing</h2></div>
         <div class="live-grid">${live.map(liveCard).join('')}</div></section>` : ''}
-      ${photoReel()}
-      ${T.announcement ? `<div class="announce">${ic('megaphone')}<div>${esc(T.announcement)}</div></div>` : ''}
-      <div class="share-card"><div><h3>${ic('share')}Share this tournament</h3><p>Send the link to players and fans. It opens straight to live scores, fixtures and the table.</p></div>
-        <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>
-      <section class="section"><div class="section-head"><h2>Up next</h2><a href="#/matches">All matches${ic('arrow')}</a></div>
-        <div class="card">${upcoming.map(matchRow).join('') || '<div class="empty">No upcoming matches</div>'}</div></section>
-      ${results.length ? `<section class="section"><div class="section-head"><h2>Latest results</h2><a href="#/matches">All${ic('arrow')}</a></div>
-        <div class="card">${results.map(matchRow).join('')}</div></section>` : ''}
+      <section class="section duo">
+        ${homeList('Up next', upcoming, 'upcoming', 'No upcoming matches')}
+        ${homeList('Latest results', results, 'results', 'No results yet')}
+      </section>
       ${groups().length ? `<section class="section"><div class="section-head"><h2>Standings</h2><a href="#/standings">Full tables${ic('arrow')}</a></div>
-        ${groups().map(g => standingsTable(g, true)).join('')}</section>` : ''}`;
+        <div class="std-duo">${groups().map(g => standingsTable(g, 'mini')).join('')}</div></section>` : ''}
+      ${photoReel()}
+      <div class="share-card"><div><h3>${ic('share')}Share this tournament</h3><p>Send the link to players and fans. It opens straight to live scores, fixtures and the table.</p></div>
+        <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>`;
   }
 
+  // Home page: "Up next" and "Latest results" side by side, the same number of rows each;
+  // the rest open in a pop-up list.
+  const HOME_ROWS = 4;
+  const homeLists = () => ({
+    upcoming: S.matches.filter(m => m.status === 'scheduled').sort(byKick),
+    results: S.matches.filter(played).sort(byKick).reverse(),
+  });
+  function homeList(title, list, key, none) {
+    const shown = list.slice(0, HOME_ROWS);
+    return `<div class="duo-col"><div class="section-head"><h2>${title}</h2>${list.length > HOME_ROWS ? `<button class="linkbtn" data-more="${key}">All ${list.length}${ic('arrow')}</button>` : ''}</div>
+      <div class="card duo-card">${shown.map(matchRow).join('')}${list.length ? '' : `<div class="empty">${none}</div>`}</div></div>`;
+  }
+  function openMoreList(key) {
+    const list = homeLists()[key] || [];
+    openModal(`<div class="more-head"><h3>${key === 'upcoming' ? 'Up next' : 'Latest results'} <small>${list.length}</small></h3><button class="icon-btn" data-close aria-label="Close">${ic('x')}</button></div>
+      <div class="card more-list">${list.map(matchRow).join('')}</div>`);
+  }
   function liveCard(m) {
     return `<a class="live-card" href="#/match/${m.id}">
       <div class="top"><span>${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}</span>${statusHtml(m)}</div>
@@ -1966,6 +1982,7 @@
     $app.querySelectorAll('[data-photo]').forEach(b => b.onclick = () => openLightbox(b.dataset.photo));
     $app.querySelectorAll('[data-galf]').forEach(b => b.onclick = () => { galFilter = b.dataset.galf; render(); });
     bindReel();
+    $app.querySelectorAll('[data-more]').forEach(b => b.onclick = () => openMoreList(b.dataset.more));
     if (r.name !== 'admin') return;
 
     const login = document.getElementById('login');
