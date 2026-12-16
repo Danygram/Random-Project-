@@ -7,12 +7,13 @@
 const crypto = require('crypto');
 const express = require('express');
 const core = require('./core');
+const { sampleSvg } = require('./samples');
 
 function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }, adminPassword, defaultPassword }) {
   const ADMIN_TOKEN = crypto.createHmac('sha256', adminPassword).update('tournament-admin').digest('hex');
   const app = express();
   app.set('trust proxy', true);
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   const isAdmin = req => {
     const t = String(req.get('x-admin-token') || '');
@@ -78,6 +79,50 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
     if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
     res.set('Cache-Control', 'no-store');
     try { res.json((await store.read()).scorers); } catch (e) { fail(res, e); }
+  });
+
+  // ---- Gallery: photos are resized on the organiser's phone, stored by id, served with long CDN caching
+  const decodeImage = dataUrl => {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+    if (!m) throw new core.HttpError(400, 'Photo must be a JPEG, PNG or WebP image');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 3.5 * 1024 * 1024) throw new core.HttpError(413, 'Photo is too large');
+    return { mime: m[1], buf };
+  };
+  app.post('/api/gallery/upload', async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+    try {
+      const full = decodeImage(req.body?.full), thumb = decodeImage(req.body?.thumb || req.body?.full);
+      const id = crypto.randomBytes(8).toString('hex');
+      await store.putImage(id, full.mime, full.buf);
+      await store.putImage(id + '_t', thumb.mime, thumb.buf);
+      await change(s => core.applyAction(s, 'addPhoto', { photo: { id, caption: req.body?.caption, tag: req.body?.tag, w: req.body?.w, h: req.body?.h } }, 'admin'));
+      res.json({ ok: true, id });
+    } catch (e) { fail(res, e); }
+  });
+  app.post('/api/gallery/delete', async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+    try {
+      const id = String(req.body?.id || '');
+      await change(s => core.applyAction(s, 'deletePhoto', { id }, 'admin'));
+      if (!id.startsWith('sample-')) { await store.deleteImage(id); await store.deleteImage(id + '_t'); }
+      res.json({ ok: true });
+    } catch (e) { fail(res, e); }
+  });
+  app.get('/api/gallery/img/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    try {
+      const sm = /^sample-(\d)(_t)?$/.exec(id);
+      if (sm) { // drawn on the fly in the tournament's team colours
+        res.set('Content-Type', 'image/svg+xml'); res.set('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+        return res.send(sampleSvg(+sm[1], await store.read()));
+      }
+      if (!/^[a-f0-9]{16}(_t)?$/.test(id)) return res.status(404).end();
+      const img = await store.getImage(id);
+      if (!img) return res.status(404).end();
+      res.set('Content-Type', img.mime); res.set('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(img.data);
+    } catch (e) { res.status(500).end(); }
   });
 
   // ---- Sideline scorers: join the lobby with name + phone; score only matches the organiser assigns

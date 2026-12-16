@@ -61,6 +61,9 @@
     list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
     pad: '<rect x="5" y="2.5" width="14" height="19" rx="3"/><path d="M10 18h4"/>',
     hand: '<path d="M7 11V5.5a1.5 1.5 0 0 1 3 0V10M10 9.5v-6a1.5 1.5 0 0 1 3 0V10M13 10V5a1.5 1.5 0 0 1 3 0v6M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L3.6 15a1.5 1.5 0 0 1 2.4-1.8L7 14.5"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m21 16-5-5-9 9"/>',
+    chevL: '<path d="m15 6-6 6 6 6"/>',
+    chevR: '<path d="m9 6 6 6-6 6"/>',
     lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
   };
   const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -390,11 +393,12 @@
   }
   window.addEventListener('hashchange', () => {
     const md = document.getElementById('modal'); if (md && !md.classList.contains('hidden')) closeModal(); // leaving a screen closes its pop-up
+    if (!(route().name === 'gallery' && route().id)) closeLightbox();
     window.scrollTo(0, 0); render();
   });
 
   const NAV = [
-    ['home', 'home', 'Home'], ['matches', 'calendar', 'Matches'], ['standings', 'table', 'Table'], ['bracket', 'trophy', 'Bracket'], ['stats', 'chart', 'Stats'],
+    ['home', 'home', 'Home'], ['matches', 'calendar', 'Matches'], ['standings', 'table', 'Table'], ['bracket', 'trophy', 'Bracket'], ['stats', 'chart', 'Stats'], ['gallery', 'image', 'Photos'],
   ];
   function renderNav() {
     const r = route().name;
@@ -410,7 +414,7 @@
     const r = route();
     document.body.classList.toggle('scorer-mode', r.name === 'score');
     if (r.name === 'score') { $app.innerHTML = viewScore(r.id); bindScore(r.id); return; }
-    const views = { home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
+    const views = { gallery: viewGallery, home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
     $app.innerHTML = (views[r.name] || viewHome)(r.id) + (r.name === 'admin' ? '' : `<footer class="foot">Scores update live &nbsp;·&nbsp; <a href="#/teams">All teams</a> &nbsp;·&nbsp; <a href="#/admin">Organiser login</a></footer>`);
     bindView(r);
   }
@@ -448,6 +452,8 @@
         <div class="card">${upcoming.map(matchRow).join('') || '<div class="empty">No upcoming matches</div>'}</div></section>
       ${results.length ? `<section class="section"><div class="section-head"><h2>Latest results</h2><a href="#/matches">All${ic('arrow')}</a></div>
         <div class="card">${results.map(matchRow).join('')}</div></section>` : ''}
+      ${(S.gallery || []).length ? `<section class="section"><div class="section-head"><h2>Photos</h2><a href="#/gallery">See all ${S.gallery.length}${ic('arrow')}</a></div>
+        <div class="gal-strip">${S.gallery.slice(0, 6).map(ph => `<a href="#/gallery/${ph.id}" class="gal-thumb"><img loading="lazy" src="${imgUrl(ph, true)}" alt="${esc(ph.caption)}"></a>`).join('')}</div></section>` : ''}
       ${groups().length ? `<section class="section"><div class="section-head"><h2>Standings</h2><a href="#/standings">Full tables${ic('arrow')}</a></div>
         ${groups().map(g => standingsTable(g, true)).join('')}</section>` : ''}`;
   }
@@ -592,6 +598,66 @@
       <div class="btn-row"><button class="btn wa" data-share="wa-match">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="match">${ic('share')}Share match</button></div>`;
   }
 
+  // ------------------------------------------------------------------ gallery
+  const imgUrl = (ph, thumb) => `/api/gallery/img/${ph.id}${thumb ? '_t' : ''}`;
+  let galFilter = '';
+  function viewGallery(openId) {
+    const all = S.gallery || [];
+    const tags = [...new Set(all.map(p => p.tag).filter(Boolean))];
+    const list = galFilter ? all.filter(p => p.tag === galFilter) : all;
+    if (openId) setTimeout(() => openLightbox(openId), 0);
+    return `<div class="section-head"><h2>${ic('image')}Photos</h2><span class="hint">${all.length} photo${all.length === 1 ? '' : 's'}</span></div>
+      ${tags.length > 1 ? `<div class="filters">${['', ...tags].map(t => `<button data-galf="${esc(t)}" class="${galFilter === t ? 'active' : ''}">${t ? esc(t) : 'All'}</button>`).join('')}</div>` : ''}
+      ${list.length ? `<div class="gal-grid">${list.map(ph => `<button class="gal-item" data-photo="${ph.id}" aria-label="${esc(ph.caption || 'Photo')}">
+          <img loading="lazy" src="${imgUrl(ph, true)}" alt="${esc(ph.caption)}">${ph.caption ? `<span class="gal-cap">${esc(ph.caption)}</span>` : ''}</button>`).join('')}</div>`
+        : '<div class="card"><div class="empty">No photos yet. Check back during the tournament.</div></div>'}`;
+  }
+  let lbIndex = -1, lbList = [];
+  function openLightbox(id) {
+    const all = S.gallery || [];
+    lbList = galFilter && route().name === 'gallery' ? all.filter(p => p.tag === galFilter) : all;
+    lbIndex = lbList.findIndex(p => p.id === id);
+    if (lbIndex < 0) { lbList = all; lbIndex = all.findIndex(p => p.id === id); }
+    if (lbIndex < 0) return;
+    let el = document.getElementById('lightbox');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'lightbox'; el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+      document.body.appendChild(el);
+      let x0 = null;
+      el.addEventListener('pointerdown', e => { x0 = e.clientX; });
+      el.addEventListener('pointerup', e => { if (x0 !== null && Math.abs(e.clientX - x0) > 50) lbGo(e.clientX < x0 ? 1 : -1); x0 = null; });
+    }
+    drawLightbox(); el.classList.add('open'); document.body.classList.add('modal-open');
+  }
+  function drawLightbox() {
+    const el = document.getElementById('lightbox'), ph = lbList[lbIndex]; if (!el || !ph) return;
+    el.innerHTML = `<div class="lb-top"><span>${lbIndex + 1} / ${lbList.length}</span><div class="lb-acts">
+        <button data-lb="share" aria-label="Share">${ic('share')}</button>
+        <a href="${imgUrl(ph)}" download="${esc((ph.caption || 'photo').replace(/[^a-z0-9 -]/gi, '').trim() || 'photo')}" aria-label="Download">${ic('download')}</a>
+        <button data-lb="close" aria-label="Close">${ic('x')}</button></div></div>
+      <div class="lb-stage">${lbList.length > 1 ? `<button class="lb-nav prev" data-lb="prev" aria-label="Previous">${ic('chevL')}</button>` : ''}
+        <img src="${imgUrl(ph)}" alt="${esc(ph.caption)}">
+        ${lbList.length > 1 ? `<button class="lb-nav next" data-lb="next" aria-label="Next">${ic('chevR')}</button>` : ''}</div>
+      <div class="lb-cap">${ph.caption ? `<b>${esc(ph.caption)}</b>` : ''}${ph.tag ? `<span>${esc(ph.tag)}</span>` : ''}</div>`;
+    el.querySelectorAll('[data-lb]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const a = b.dataset.lb;
+      if (a === 'close') closeLightbox(); else if (a === 'prev') lbGo(-1); else if (a === 'next') lbGo(1);
+      else if (a === 'share') { const url = `${location.origin}${location.pathname}#/gallery/${ph.id}`; if (navigator.share) navigator.share({ title: S.tournament.name, text: ph.caption || 'Photo', url }).catch(() => {}); else { navigator.clipboard?.writeText(url); toast('Photo link copied'); } }
+    });
+    [lbIndex - 1, lbIndex + 1].forEach(i => { const n = lbList[i]; if (n) new Image().src = imgUrl(n); }); // quick swiping
+  }
+  function lbGo(d) { if (!lbList.length) return; lbIndex = (lbIndex + d + lbList.length) % lbList.length; drawLightbox(); }
+  function closeLightbox() {
+    const el = document.getElementById('lightbox'); if (!el || !el.classList.contains('open')) return;
+    el.classList.remove('open'); document.body.classList.remove('modal-open');
+    if (route().name === 'gallery' && route().id) history.replaceState(null, '', '#/gallery');
+  }
+  document.addEventListener('keydown', e => {
+    if (!document.getElementById('lightbox')?.classList.contains('open')) return;
+    if (e.key === 'Escape') closeLightbox(); else if (e.key === 'ArrowRight') lbGo(1); else if (e.key === 'ArrowLeft') lbGo(-1);
+  });
+
   // ------------------------------------------------------------------ sharing
   const siteUrl = () => location.origin + location.pathname;
   function shareText(kind) {
@@ -687,9 +753,9 @@
       <form id="login" class="stack"><input class="in" type="password" name="pw" placeholder="Password" autocomplete="current-password" required>
       <button class="btn green" style="width:100%">Log in</button></form>
       <a href="#/" class="back-link">${ic('back', 'sm')}Back to site</a></div>`;
-    const tabs = [['live', 'radio', 'Live'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['scorers', 'pad', 'Scorers'], ['settings', 'sliders', 'Settings']];
+    const tabs = [['live', 'radio', 'Live'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['scorers', 'pad', 'Scorers'], ['gallery', 'image', 'Photos'], ['settings', 'sliders', 'Settings']];
     if (adminScorers === null) loadScorers();
-    const body = { live: adminLive, matches: adminMatches, teams: adminTeams, scorers: adminScorersTab, settings: adminSettings }[adminTab]();
+    const body = { live: adminLive, matches: adminMatches, teams: adminTeams, scorers: adminScorersTab, gallery: adminGallery, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
       <div class="admin-head"><h2>Organiser</h2>
       <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/" aria-label="View site">${ic('eye')}<span class="lbl">View site</span></a><button class="btn ghost sm" data-share="page" aria-label="Share">${ic('share')}<span class="lbl">Share</span></button><button class="btn ghost sm" id="logout" aria-label="Log out">${ic('logout')}<span class="lbl">Log out</span></button></div></div>
@@ -1072,6 +1138,67 @@
       await api('saveStats', { id: mid, stats: out }); closeModal(); toast('Stats saved');
     };
     const c = document.getElementById('st-clear'); if (c) c.onclick = async () => { await api('saveStats', { id: mid, stats: null }); closeModal(); };
+  }
+
+  // ------------------------------------------------------------------ gallery (organiser side)
+  const GAL_TAGS = () => [...new Set(['Opening', 'Matchday', 'Goals', 'Fans', 'Teams', 'Prize giving', ...S.teams.map(t => t.name), ...(S.gallery || []).map(p => p.tag).filter(Boolean)])];
+  let uploading = null; // { done, total }
+  function adminGallery() {
+    const all = S.gallery || [], samples = all.filter(p => p.sample).length;
+    return `<div class="card pad stack"><b>Add photos</b>
+        <div class="hint">Pick photos from your phone. They're resized before uploading (quick on mobile data) and appear for everyone straight away.</div>
+        <div class="grid2"><label class="f"><span>Caption <span class="opt">· optional</span></span><input class="in" id="gal-cap" maxlength="140" placeholder="e.g. Opening ceremony"></label>
+          <label class="f"><span>Tag <span class="opt">· optional</span></span><input class="in" id="gal-tag" list="gal-tags" maxlength="40" placeholder="e.g. Goals"></label></div>
+        <datalist id="gal-tags">${GAL_TAGS().map(t => `<option>${esc(t)}</option>`).join('')}</datalist>
+        <label class="btn green gal-pick ${uploading ? 'disabled' : ''}">${ic('upload')}${uploading ? `Uploading ${uploading.done} of ${uploading.total}…` : 'Choose photos'}<input type="file" id="gal-files" accept="image/*" multiple hidden ${uploading ? 'disabled' : ''}></label>
+      </div>
+      ${samples ? `<div class="sample-note">${ic('image', 'sm')}<span>${samples} sample picture${samples === 1 ? ' is' : 's are'} showing until you add your own.</span><button class="btn ghost sm" id="gal-nosamples">Remove samples</button></div>` : ''}
+      <div class="section" style="margin-top:16px"><div class="section-head"><h2>Photos (${all.length})</h2></div>
+        ${all.length ? `<div class="gal-admin">${all.map(ph => `<div class="ga-item">
+          <button class="ga-img" data-photo="${ph.id}" aria-label="View">${ph.sample ? '<i class="ga-sample">Sample</i>' : ''}<img loading="lazy" src="${imgUrl(ph, true)}" alt=""></button>
+          <input class="in" data-gcap="${ph.id}" value="${esc(ph.caption)}" placeholder="Caption" maxlength="140" aria-label="Caption">
+          <div class="ga-row"><input class="in" data-gtag="${ph.id}" value="${esc(ph.tag)}" placeholder="Tag" list="gal-tags" maxlength="40" aria-label="Tag">
+          <button class="btn ghost sm" data-gdel="${ph.id}" aria-label="Delete photo">${ic('x')}</button></div></div>`).join('')}</div>`
+        : '<div class="card"><div class="empty">No photos yet.</div></div>'}</div>`;
+  }
+  // Resize on the phone: long side `max` px, JPEG
+  async function shrink(file, max, q) {
+    let src, w, h;
+    try { src = await createImageBitmap(file); w = src.width; h = src.height; }
+    catch { src = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = URL.createObjectURL(file); }); w = src.naturalWidth; h = src.naturalHeight; }
+    const sc = Math.min(1, max / Math.max(w, h)), cw = Math.round(w * sc), ch = Math.round(h * sc);
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    c.getContext('2d').drawImage(src, 0, 0, cw, ch);
+    return { data: c.toDataURL('image/jpeg', q), w: cw, h: ch };
+  }
+  function bindGallery() {
+    const inp = document.getElementById('gal-files');
+    if (inp) inp.onchange = async () => {
+      const files = [...inp.files].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+      if (!files.length) return;
+      const caption = document.getElementById('gal-cap').value, tag = document.getElementById('gal-tag').value;
+      uploading = { done: 0, total: files.length }; render();
+      let ok = 0, bad = 0;
+      for (const f of files) {
+        try {
+          const full = await shrink(f, 1600, 0.82), thumb = await shrink(f, 520, 0.74);
+          const res = await fetch('/api/gallery/upload', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': token }, body: JSON.stringify({ full: full.data, thumb: thumb.data, w: full.w, h: full.h, caption, tag }) });
+          if (res.ok) ok++; else { bad++; toast((await res.json().catch(() => ({}))).error || 'Upload failed'); }
+        } catch { bad++; }
+        uploading.done++; render();
+      }
+      uploading = null; await fresh(); render();
+      toast(bad ? `${ok} uploaded, ${bad} failed` : `${ok} photo${ok === 1 ? '' : 's'} added`);
+    };
+    const ns = document.getElementById('gal-nosamples');
+    if (ns) ns.onclick = async () => { if (confirm('Remove all sample pictures?')) { await api('removeSamplePhotos'); toast('Sample pictures removed'); } };
+    $app.querySelectorAll('[data-gcap]').forEach(i => i.onchange = () => api('updatePhoto', { id: i.dataset.gcap, caption: i.value }).then(() => toast('Caption saved')));
+    $app.querySelectorAll('[data-gtag]').forEach(i => i.onchange = () => api('updatePhoto', { id: i.dataset.gtag, tag: i.value }).then(() => toast('Tag saved')));
+    $app.querySelectorAll('[data-gdel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Delete this photo for everyone?')) return;
+      const res = await fetch('/api/gallery/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': token }, body: JSON.stringify({ id: b.dataset.gdel }) });
+      if (res.ok) { await fresh(); toast('Photo deleted'); } else toast('Could not delete');
+    });
   }
 
   // ------------------------------------------------------------------ sideline scorers (organiser side)
@@ -1790,6 +1917,8 @@
     $app.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { matchFilter = b.dataset.filter; render(); });
     const rfl = document.getElementById('ref-filter'); if (rfl) rfl.onchange = () => { refFilter = rfl.value; render(); };
     $app.querySelectorAll('[data-share]').forEach(b => b.onclick = () => share(b.dataset.share));
+    $app.querySelectorAll('[data-photo]').forEach(b => b.onclick = () => openLightbox(b.dataset.photo));
+    $app.querySelectorAll('[data-galf]').forEach(b => b.onclick = () => { galFilter = b.dataset.galf; render(); });
     if (r.name !== 'admin') return;
 
     const login = document.getElementById('login');
@@ -1849,6 +1978,7 @@
     });
     on('[data-events]', el => eventsModal(el.dataset.events));
     bindScorersTab();
+    bindGallery();
     on('[data-ref]', el => refereePicker(el.dataset.ref));
     const os = document.getElementById('open-setup'); if (os) os.onclick = () => setupWizard();
     on('[data-stats]', el => statsForm(el.dataset.stats));

@@ -43,6 +43,12 @@ Settings › Format & rules › **Offsides: On / Off**. Off removes the Offside 
 ## Offline scoring
 If a scorer loses signal, every tap is saved on the phone, shown immediately, and sent in order when signal returns, with the real time it happened (minutes, clock, possession stay correct). Event ids are made on the phone, so a resend never duplicates. The app also reopens with no signal (service worker + last saved copy of the tournament). Anything no longer allowed by the time it's sent (e.g. match taken back) is dropped with a message.
 
+## Photo gallery
+- Viewers: **Photos** in the bottom menu and a strip on the home page. Filter by tag, tap for full screen (swipe / arrows, share, download). Each photo has its own link (`#/gallery/<id>`).
+- Organiser: Admin → **Photos**. Pick several photos at once; they are shrunk on the phone (1600 px + small thumbnail) before upload, so 12 MP camera shots upload fast. Edit caption/tag, delete.
+- 8 drawn **sample pictures** (marked "SAMPLE PHOTO") show until you tap **Remove samples**.
+- Storage: Postgres table `gallery_images` (created automatically) or `data/gallery/` locally. Images are cached by browsers and the CDN for a year.
+
 ## Sideline scoring (Score pad)
 One volunteer per ground enters every action live from their phone.
 

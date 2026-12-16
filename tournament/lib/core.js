@@ -32,6 +32,7 @@ function emptyState() {
     teams: [],
     matches: [],
     scorers: [], // { id, name, phone, ver, blocked, newDevice, joinedAt, lastSeen } — sideline scorers (never sent to the public)
+    gallery: [], // { id, caption, tag, w, h, at, sample? } — photo files are stored separately (store.putImage)
     updatedAt: Date.now(),
   };
 }
@@ -72,6 +73,7 @@ function demoState() {
   ko('Semi-final', '1st Group A', '2nd Group B', 30);
   ko('Semi-final', '1st Group B', '2nd Group A', 30);
   ko('Final', 'Winner SF1', 'Winner SF2', 60);
+  s.gallery = samplePhotos();
   return s;
 }
 
@@ -107,6 +109,7 @@ function newMatch(p = {}) {
 function migrate() {
   state.tournament = { ...emptyState().tournament, ...state.tournament };
   state.scorers ||= [];
+  if (!Array.isArray(state.gallery)) state.gallery = samplePhotos(); // first run with the gallery: a few sample pictures
   for (const sc of state.scorers) { sc.ver ||= 0; sc.blocked = !!sc.blocked; sc.newDevice = !!sc.newDevice; sc.phone ||= ''; }
   for (const t of state.teams) { t.players ||= []; t.formation ||= ''; t.starters ||= []; }
   for (const m of state.matches) {
@@ -204,6 +207,16 @@ function scorerMayDo(type, payload, m) {
 }
 // Offline scoring: actions sent late carry `ago` (ms since the tap) so clock, minutes and
 // possession use when it really happened. Capped at 20 minutes.
+// Sample gallery pictures (drawn on the server, see lib/samples.js); the organiser can remove them.
+const SAMPLE_CAPTIONS = [
+  ['Opening kick-off under the lights', 'Opening'], ['Goal! The celebration', 'Goals'], ['Team line-up before the first match', 'Teams'],
+  ['The trophy waiting for its winner', 'Prize giving'], ['Fans on the sideline', 'Fans'], ['Referee and captains at the coin toss', 'Matchday'],
+  ['Golden hour at the ground', 'Matchday'], ['Penalty shoot-out drama', 'Goals'],
+];
+function samplePhotos() {
+  const t = Date.now();
+  return SAMPLE_CAPTIONS.map(([caption, tag], i) => ({ id: 'sample-' + (i + 1), caption, tag, w: 1200, h: i % 3 === 2 ? 1500 : 800, at: t - i * 60000, sample: true }));
+}
 const actionTime = ago => { const a = +ago; return Number.isFinite(a) && a > 0 && a <= 20 * 60000 ? Date.now() - a : Date.now(); };
 function scorerName(name) {
   const n = clean(name);
@@ -351,6 +364,19 @@ const actions = {
     if (!['pro', 'lite'].includes(mode)) throw new Error('Mode must be Professional or Lite');
     state.tournament.scoringMode = mode;
   },
+  addPhoto({ photo }) {
+    if (!/^[a-z0-9]{6,24}$/i.test(String(photo?.id || ''))) throw new Error('Bad photo');
+    if (state.gallery.some(p => p.id === photo.id)) return;
+    state.gallery.unshift({ id: photo.id, caption: String(photo.caption || '').trim().slice(0, 140), tag: clean(photo.tag).slice(0, 40), w: Math.round(+photo.w) || 0, h: Math.round(+photo.h) || 0, at: Date.now() });
+    if (state.gallery.length > 400) throw new Error('Gallery is full (400 photos)');
+  },
+  updatePhoto({ id, caption, tag }) {
+    const p = state.gallery.find(x => x.id === id); if (!p) throw new Error('Photo not found');
+    if (caption !== undefined) p.caption = String(caption || '').trim().slice(0, 140);
+    if (tag !== undefined) p.tag = clean(tag).slice(0, 40);
+  },
+  deletePhoto({ id }) { state.gallery = state.gallery.filter(x => x.id !== id); },
+  removeSamplePhotos() { state.gallery = state.gallery.filter(x => !x.sample); },
   setShowStats({ id, show }) { findMatch(id).showStats = !!show; },
   assignScorerPitch({ pitch, scorerId, mode }) {
     if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');

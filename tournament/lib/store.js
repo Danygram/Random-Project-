@@ -49,6 +49,10 @@ function createFileStore(file) {
       tries.set(ip, r);
     },
     async clearPin(ip) { tries.delete(ip); },
+    // gallery photos live next to the data file
+    async putImage(id, mime, buf) { const d = path.join(path.dirname(file), 'gallery'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, id), buf); fs.writeFileSync(path.join(d, id + '.mime'), mime); },
+    async getImage(id) { const d = path.join(path.dirname(file), 'gallery'); try { return { mime: fs.readFileSync(path.join(d, id + '.mime'), 'utf8'), data: fs.readFileSync(path.join(d, id)) }; } catch { return null; } },
+    async deleteImage(id) { const d = path.join(path.dirname(file), 'gallery'); for (const f of [id, id + '.mime']) try { fs.unlinkSync(path.join(d, f)); } catch {} },
   };
 }
 
@@ -73,8 +77,10 @@ function createPgStore(url) {
       id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     await pool.query(`CREATE TABLE IF NOT EXISTS scorer_login_attempts (
       ip TEXT PRIMARY KEY, n INT NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS gallery_images (
+      id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BYTEA NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     // Supabase exposes tables through its public API; RLS with no policies keeps them private.
-    try { await pool.query('ALTER TABLE tournament_state ENABLE ROW LEVEL SECURITY'); await pool.query('ALTER TABLE scorer_login_attempts ENABLE ROW LEVEL SECURITY'); } catch {}
+    try { await pool.query('ALTER TABLE tournament_state ENABLE ROW LEVEL SECURITY'); await pool.query('ALTER TABLE scorer_login_attempts ENABLE ROW LEVEL SECURITY'); await pool.query('ALTER TABLE gallery_images ENABLE ROW LEVEL SECURITY'); } catch {}
     await pool.query(`INSERT INTO tournament_state (id, data) VALUES ('main', $1) ON CONFLICT (id) DO NOTHING`, [JSON.stringify(core.newDemoState())]);
   })().catch(e => { ready = global[key + ':ready'] = null; throw e; })));
 
@@ -114,6 +120,10 @@ function createPgStore(url) {
           locked_until = CASE WHEN scorer_login_attempts.n + 1 >= ${LOCK_AFTER} THEN now() + interval '${LOCK_MINUTES} minutes' ELSE scorer_login_attempts.locked_until END`, [ip]);
     },
     async clearPin(ip) { await init(); await pool.query(`DELETE FROM scorer_login_attempts WHERE ip = $1`, [ip]); },
+    // gallery photos are stored in the database (served through the CDN with long caching)
+    async putImage(id, mime, buf) { await init(); await pool.query(`INSERT INTO gallery_images (id, mime, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data`, [id, mime, buf]); },
+    async getImage(id) { await init(); const { rows } = await pool.query(`SELECT mime, data FROM gallery_images WHERE id = $1`, [id]); return rows[0] || null; },
+    async deleteImage(id) { await init(); await pool.query(`DELETE FROM gallery_images WHERE id = $1`, [id]); },
   };
 }
 
