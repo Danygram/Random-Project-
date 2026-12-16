@@ -742,3 +742,6 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .pad-switch { border: 0; background: none; color: var(--g-700); font-weight: 800; font-size: 12px; padding: 4px 6px; margin-left: 2px; text-decoration: underline; }
 .admin-head > div, .admin-head { gap: 6px; }
 @media (max-width: 819px) { .admin-head #sound-tog { width: auto; padding: 0 10px; } }
+.pad-switch { min-height: 38px; padding: 8px 10px; }
+.pad-top { grid-template-columns: 42px minmax(0, 1fr) auto; }
+.pad-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; white-space: normal; }
