@@ -10,7 +10,7 @@ const path = require('path');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const { createApp } = require('./lib/app');
+const { createApp, TOURNAMENTS } = require('./lib/app');
 const { createStore } = require('./lib/store');
 const { publicState } = require('./lib/core');
 const { supabaseConfig, supabaseBroadcast } = require('./lib/realtime');
@@ -29,19 +29,21 @@ const app = createApp({
   adminPassword: ADMIN_PASSWORD,
   defaultPassword: !process.env.ADMIN_PASSWORD,
   realtime: { mode: 'socket' },
-  notify: async state => {
-    io.emit('state', publicState(state));
-    await supabaseBroadcast(supabase, state.updatedAt);
+  notify: async (state, tid = 'main') => {
+    io.emit(tid === 'main' ? 'state' : `state:${tid}`, publicState(state));
+    await supabaseBroadcast(supabase, state.updatedAt, tid);
   },
 });
 const root = express();
 root.use(express.static(path.join(__dirname, 'public')));
+// Each extra tournament has its own address (e.g. /u16) serving the same app.
+root.get(TOURNAMENTS.filter(t => t !== 'main').flatMap(t => [`/${t}`, `/${t}/`]), (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 root.use(app);
 const server = http.createServer(root);
 io = new Server(server);
-io.on('connection', async socket => { try { socket.emit('state', publicState(await store.read())); } catch {} });
+io.on('connection', async socket => { for (const t of TOURNAMENTS) try { socket.emit(t === 'main' ? 'state' : `state:${t}`, publicState(await store.read(t))); } catch {} });
 
-store.read().then(() => server.listen(PORT, () => {
+store.read('main').then(() => server.listen(PORT, () => {
   console.log(`Tournament Live on http://localhost:${PORT} (storage: ${store.kind})`);
   if (!process.env.ADMIN_PASSWORD) console.log('WARNING: ADMIN_PASSWORD not set — using "admin"');
 }));

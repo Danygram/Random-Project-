@@ -19,6 +19,14 @@
     {
       "source": "/health",
       "destination": "/api"
+    },
+    {
+      "source": "/u16",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/u16/",
+      "destination": "/index.html"
     }
   ]
 }

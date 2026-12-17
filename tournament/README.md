@@ -43,6 +43,23 @@ Settings › Format & rules › **Offsides: On / Off**. Off removes the Offside 
 ## Offline scoring
 If a scorer loses signal, every tap is saved on the phone, shown immediately, and sent in order when signal returns, with the real time it happened (minutes, clock, possession stay correct). Event ids are made on the phone, so a resend never duplicates. The app also reopens with no signal (service worker + last saved copy of the tournament). Anything no longer allowed by the time it's sent (e.g. match taken back) is dropped with a message.
 
+## Two tournaments: Senior and U16
+- **Senior** is at `/`, **U16** at `/u16`. Each has its own teams, fixtures, table, bracket, stats and photos, and its own share link.
+- A "tap here" link at the top of each home page goes to the other tournament and shows how many of its matches are live.
+- **Organiser:** one login. Admin shows which tournament you are editing (green bar) with a link to the other one's admin.
+- **Scorers:** one shared lobby. A scorer joins once (from either page); give them a match in either tournament. If their only match is in the other tournament, their phone moves there by itself.
+- Data: one row per tournament in `tournament_state` (`main` = Senior, `u16` = U16; created automatically). Live updates use channel `tournament-live` and `tournament-live-u16`.
+
+## Format presets (Admin → Settings → Format)
+| Preset | Plays |
+|---|---|
+| League + Final | everyone plays everyone once; 1st v 2nd in the final |
+| League + Semi-finals + Final | semis 1st v 4th, 2nd v 3rd; winners in the final |
+| 2 groups + Semi-finals + Final | groups A and B; semis 1st A v 2nd B, 1st B v 2nd A; final |
+| League only | the table decides |
+
+**Build fixtures** replaces all fixtures of that tournament (only before any match kicks off). Semi-final and final teams fill in by themselves when the league/groups (or semis) finish; ties are split by points, goal difference, goals scored, then name. You can still pick a team by hand in Fixtures; set it back to TBD to let it fill in again.
+
 ## Photo gallery
 - Viewers: **Photos** in the bottom menu and a strip on the home page. Filter by tag, tap for full screen (swipe / arrows, share, download). Each photo has its own link (`#/gallery/<id>`).
 - Organiser: Admin → **Photos**. Pick several photos at once; they are shrunk on the phone (1600 px + small thumbnail) before upload, so 12 MP camera shots upload fast. Edit caption/tag, delete.

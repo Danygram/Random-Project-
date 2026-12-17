@@ -3,7 +3,9 @@
  *  - Postgres (Supabase or any Postgres): DATABASE_URL / POSTGRES_URL. Every change runs in a
  *    transaction with SELECT … FOR UPDATE, so two scorers saving at once never overwrite each other.
  *  - JSON file: local development / single server.
- * Both expose: read(), update(fn, { silent }), and PIN-attempt tracking for scorer logins.
+ * Both expose: read(tid), update(fn, { silent, tid }), and PIN-attempt tracking for scorer logins.
+ * tid picks the tournament: 'main' (the original one) or another id such as 'u16'. Each is its own
+ * document (its own row / file), so the two tournaments never touch each other's data.
  */
 const fs = require('fs');
 const path = require('path');
@@ -13,31 +15,36 @@ const LOCK_AFTER = 8;          // wrong PINs …
 const LOCK_MINUTES = 15;       // … locks that device for this long
 
 // ---------------------------------------------------------------- file store
+const fresh = tid => tid === 'main' ? core.newDemoState() : core.newEmptyState(tid.toUpperCase() + ' Tournament');
 function createFileStore(file) {
-  let state = null;
+  const states = new Map();
   let queue = Promise.resolve();
   const tries = new Map();
-  const load = () => {
-    if (state) return state;
-    try { state = core.migrateState(JSON.parse(fs.readFileSync(file, 'utf8'))); }
-    catch { state = core.newDemoState(); write(); }
-    return state;
+  const fileFor = tid => tid === 'main' ? file : file.replace(/(\.json)?$/, `-${tid}.json`);
+  const load = tid => {
+    if (states.has(tid)) return states.get(tid);
+    let st;
+    try { st = core.migrateState(JSON.parse(fs.readFileSync(fileFor(tid), 'utf8'))); }
+    catch { st = fresh(tid); write(tid, st); }
+    states.set(tid, st);
+    return st;
   };
-  const write = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file + '.tmp', JSON.stringify(state));
-    fs.renameSync(file + '.tmp', file);
+  const write = (tid, st) => {
+    const f = fileFor(tid);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f + '.tmp', JSON.stringify(st));
+    fs.renameSync(f + '.tmp', f);
   };
   return {
     kind: 'file',
-    async read() { return load(); },
-    update(fn, { silent = false } = {}) {
+    async read(tid = 'main') { return load(tid); },
+    update(fn, { silent = false, tid = 'main' } = {}) {
       const job = queue.then(() => {
-        const { state: next, result } = fn(load());
-        state = next;
-        if (!silent) state.updatedAt = Math.max(Date.now(), (state.updatedAt || 0) + 1);
-        write();
-        return { state, result };
+        const { state: next, result } = fn(load(tid));
+        if (!silent) next.updatedAt = Math.max(Date.now(), (next.updatedAt || 0) + 1);
+        states.set(tid, next);
+        write(tid, next);
+        return { state: next, result };
       });
       queue = job.catch(() => {});
       return job;
@@ -83,23 +90,31 @@ function createPgStore(url) {
     try { await pool.query('ALTER TABLE tournament_state ENABLE ROW LEVEL SECURITY'); await pool.query('ALTER TABLE scorer_login_attempts ENABLE ROW LEVEL SECURITY'); await pool.query('ALTER TABLE gallery_images ENABLE ROW LEVEL SECURITY'); } catch {}
     await pool.query(`INSERT INTO tournament_state (id, data) VALUES ('main', $1) ON CONFLICT (id) DO NOTHING`, [JSON.stringify(core.newDemoState())]);
   })().catch(e => { ready = global[key + ':ready'] = null; throw e; })));
+  // Other tournaments (e.g. 'u16') get their own row the first time they're opened.
+  const made = global[key + ':made'] || (global[key + ':made'] = new Set(['main']));
+  const ensure = async tid => {
+    await init();
+    if (made.has(tid)) return;
+    await pool.query(`INSERT INTO tournament_state (id, data) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [tid, JSON.stringify(fresh(tid))]);
+    made.add(tid);
+  };
 
   return {
     kind: 'postgres',
-    async read() {
-      await init();
-      const { rows } = await pool.query(`SELECT data FROM tournament_state WHERE id = 'main'`);
+    async read(tid = 'main') {
+      await ensure(tid);
+      const { rows } = await pool.query(`SELECT data FROM tournament_state WHERE id = $1`, [tid]);
       return core.migrateState(rows[0].data);
     },
-    async update(fn, { silent = false } = {}) {
-      await init();
+    async update(fn, { silent = false, tid = 'main' } = {}) {
+      await ensure(tid);
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const { rows } = await client.query(`SELECT data FROM tournament_state WHERE id = 'main' FOR UPDATE`);
+        const { rows } = await client.query(`SELECT data FROM tournament_state WHERE id = $1 FOR UPDATE`, [tid]);
         const { state, result } = fn(core.migrateState(rows[0].data));
         if (!silent) state.updatedAt = Math.max(Date.now(), (state.updatedAt || 0) + 1);
-        await client.query(`UPDATE tournament_state SET data = $1, updated_at = now() WHERE id = 'main'`, [JSON.stringify(state)]);
+        await client.query(`UPDATE tournament_state SET data = $1, updated_at = now() WHERE id = $2`, [JSON.stringify(state), tid]);
         await client.query('COMMIT');
         return { state, result };
       } catch (e) {

@@ -2,6 +2,18 @@
 (() => {
   'use strict';
 
+  // Two independent tournaments on one site: Senior at /, U16 at /u16. Every API call from this page
+  // carries ?t=<id> so it reads and changes only this tournament. (The scorer lobby is shared.)
+  const OTHER = { main: { id: 'u16', path: '/u16', label: 'U16' }, u16: { id: 'main', path: '/', label: 'Senior' } };
+  const TID = location.pathname.replace(/\/+$/, '').toLowerCase() === '/u16' ? 'u16' : 'main';
+  const HERE = TID === 'main' ? 'Senior' : 'U16';
+  const SUFFIX = TID === 'main' ? '' : '_' + TID; // per-tournament storage keys on this phone
+  const rawFetch = window.fetch.bind(window); // for asking about the *other* tournament
+  if (TID !== 'main') {
+    const f = rawFetch;
+    window.fetch = (u, o) => f(typeof u === 'string' && u.startsWith('/api/') ? u + (u.includes('?') ? '&' : '?') + 't=' + TID : u, o);
+  }
+
   let S = null;                 // tournament state from server
   let token = localStorage.getItem('tl_admin') || '';
   let defaultPw = localStorage.getItem('tl_defpw') === '1';
@@ -80,7 +92,7 @@
     if (!st || !st.tournament) return;
     if (S && (st.updatedAt || 0) <= (S.updatedAt || 0)) return; // ignore old or duplicate copies
     S = st;
-    try { if (!st.__local) localStorage.setItem('tl_last_state', JSON.stringify(st)); } catch {} // for opening with no signal
+    try { if (!st.__local) localStorage.setItem('tl_last_state' + SUFFIX, JSON.stringify(st)); } catch {} // for opening with no signal
     if (typeof outbox !== 'undefined' && outbox.length) outbox.forEach(it => applyLocal(it.type, it.payload, it.at)); // keep unsent taps visible
     if (token && route().name === 'admin') loadScorersSoon(); // new lobby joiners appear without a reload
     if (scorer) { noticeAssignments(); if (route().name === 'score') checkScorer(true); }
@@ -91,7 +103,7 @@
   async function fetchState(query = '') {
     try { const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) { if (query.startsWith('?fresh=')) checkBuild(res.headers.get('x-build')); return applyState(await res.json()); } } catch {}
     // no signal: use the last copy this phone saw (newer than anything the offline cache may hold)
-    if (!S) { try { const st = JSON.parse(localStorage.getItem('tl_last_state') || 'null'); if (st) applyState({ ...st, __local: true }); } catch {} }
+    if (!S) { try { const st = JSON.parse(localStorage.getItem('tl_last_state' + SUFFIX) || 'null'); if (st) applyState({ ...st, __local: true }); } catch {} }
   }
   const fresh = () => fetchState('?fresh=' + Date.now());
   // A new version was deployed while this page was open: reload once to pick it up
@@ -116,13 +128,13 @@
       if (cfg.realtime === 'socket') {
         await loadScript('/socket.io/socket.io.js');
         const socket = io();
-        socket.on('state', applyState);
+        socket.on(TID === 'main' ? 'state' : 'state:' + TID, applyState);
         socket.on('disconnect', () => { conn(false); every = 5000; });
         socket.on('connect', () => { conn(true); every = 60000; fresh(); });
       } else if (cfg.realtime === 'supabase') {
         await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
         const client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: false } });
-        client.channel(cfg.channel)
+        client.channel(TID === 'main' ? cfg.channel : cfg.channel + '-' + TID)
           .on('broadcast', { event: 'changed' }, ({ payload }) => { if (!S || payload.v > S.updatedAt) fetchState('?v=' + payload.v); })
           .subscribe(status => {
             if (status === 'SUBSCRIBED') { conn(true); every = 30000; fresh(); }
@@ -183,7 +195,10 @@
     if (m.penalties && m.penalties.home !== m.penalties.away) return +m.penalties.home > +m.penalties.away ? 'home' : 'away';
     return null;
   }
-  const stageLabel = m => m.stage === 'group' ? `Group ${m.group}${m.round ? ' · ' + m.round : ''}` : (m.round || 'Knockout');
+  // A league is stored as one group (A); it is called "League" on screen.
+  const isLeague = () => ['league_only', 'league_final', 'league_semis'].includes(S.tournament.format);
+  const groupName = g => isLeague() ? 'League' : 'Group ' + g;
+  const stageLabel = m => m.stage === 'group' ? `${groupName(m.group)}${m.round ? ' · ' + m.round : ''}` : (m.round || 'Knockout');
 
   function matchRow(m) {
     const started = isLive(m) || played(m);
@@ -372,7 +387,7 @@
 
   function standingsTable(g, compact = false) {
     const rows = standings(g);
-    return `<div class="card${compact === 'mini' ? ' std-mini' : ''}"><div class="card-title"><span class="grp">${esc(g)}</span>Group ${esc(g)}</div><div class="table-wrap"><table class="std">
+    return `<div class="card${compact === 'mini' ? ' std-mini' : ''}"><div class="card-title"><span class="grp">${isLeague() ? ic('trophy') : esc(g)}</span>${esc(groupName(g))}</div><div class="table-wrap"><table class="std">
       <thead><tr><th>#</th><th class="team">Team</th><th>P</th>${compact ? '' : '<th class="hide-sm">W</th><th class="hide-sm">D</th><th class="hide-sm">L</th><th class="hide-sm">GF</th><th class="hide-sm">GA</th>'}<th>GD</th><th>Pts</th>${compact ? '' : '<th class="hide-sm">Form</th>'}</tr></thead>
       <tbody>${rows.map((r, i) => `<tr class="${i < 2 ? 'q' : ''}">
         <td class="pos">${i + 1}</td>
@@ -437,7 +452,7 @@
     const live = S.matches.filter(isLive).sort(byKick);
     const upcoming = homeLists().upcoming, results = homeLists().results;
     const totalGoals = S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
-    return `
+    return `${otherLink()}
       <section class="hero">
         <div class="eyebrow"><i></i>${live.length ? 'Live now' : 'Tournament'}</div>
         <h1>${esc(T.name)}</h1>
@@ -462,12 +477,29 @@
         ${homeList('Latest results', results, 'results', 'No results yet')}
       </section>
       ${groups().length ? `<section class="section"><div class="section-head"><h2>Standings</h2><a href="#/standings">Full tables${ic('arrow')}</a></div>
-        <div class="std-duo">${groups().map(g => standingsTable(g, 'mini')).join('')}</div></section>` : ''}
+        <div class="std-duo">${groups().map(g => standingsTable(g, groups().length > 1 ? 'mini' : true)).join('')}</div></section>` : ''}
       ${photoReel()}
       <div class="share-card"><div><h3>${ic('share')}Share this tournament</h3><p>Send the link to players and fans. It opens straight to live scores, fixtures and the table.</p></div>
         <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>`;
   }
 
+  // "Tap here for the other tournament" link, with a live count so people know when to switch.
+  let otherSum = null, otherAt = 0;
+  async function loadOther() {
+    if (Date.now() - otherAt < 25000) return;
+    otherAt = Date.now();
+    try {
+      const r = await rawFetch('/api/summary?t=' + OTHER[TID].id, { cache: 'no-store' });
+      if (r.ok) { const j = await r.json(); const changed = JSON.stringify(j) !== JSON.stringify(otherSum); otherSum = j; if (changed && route().name === 'home') scheduleRender(); }
+    } catch {}
+  }
+  setInterval(() => { if (document.visibilityState === 'visible' && route().name === 'home') loadOther(); }, 30000);
+  function otherLink() {
+    const o = OTHER[TID]; const sm = otherSum;
+    loadOther();
+    const status = sm ? (sm.live ? `<span class="ol-live"><i></i>${sm.live} live now</span>` : sm.total && sm.played === sm.total ? 'Finished · see results' : sm.next ? `Next match ${fmtTime(sm.next)}` : 'Fixtures, table & results') : 'Live scores, fixtures & table';
+    return `<a class="other-link" href="${o.path}#/"><span class="ol-tag">${o.label}</span><span class="ol-txt"><b>${o.label} tournament: tap here</b><small>${status}</small></span>${ic('arrow')}</a>`;
+  }
   // Home page: "Up next" and "Latest results" side by side, the same number of rows each;
   // the rest open in a pop-up list.
   const HOME_ROWS = 4;
@@ -500,7 +532,7 @@
   function viewMatches() {
     const gs = groups();
     const hasKO = S.matches.some(m => m.stage === 'knockout');
-    const filters = [['all', 'All'], ['live', 'Live'], ...gs.map(g => ['g:' + g, 'Group ' + g]), ...(hasKO ? [['ko', 'Knockout']] : []), ['done', 'Results']];
+    const filters = [['all', 'All'], ['live', 'Live'], ...gs.map(g => ['g:' + g, groupName(g)]), ...(hasKO ? [['ko', 'Knockout']] : []), ['done', 'Results']];
     let list = S.matches.slice().sort(byKick);
     if (matchFilter === 'live') list = list.filter(isLive);
     else if (matchFilter === 'ko') list = list.filter(m => m.stage === 'knockout');
@@ -522,7 +554,7 @@
 
   function viewStandings() {
     const gs = groups();
-    return `<div class="section-head"><h2>Group standings</h2></div>
+    return `<div class="section-head"><h2>${isLeague() ? 'League table' : 'Group standings'}</h2></div>
       ${gs.map(g => `<div class="section">${standingsTable(g)}</div>`).join('') || '<div class="card"><div class="empty">No groups yet</div></div>'}
       ${gs.length ? '<div class="legend" style="border:0">Top 2 (green) qualify · Sorted by points, goal difference, goals scored</div>' : ''}`;
   }
@@ -555,7 +587,7 @@
 
   function viewTeams() {
     return `<div class="section-head"><h2>Teams</h2></div><div class="card">${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `
-      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? 'Group ' + esc(t.group) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
+      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? esc(groupName(t.group)) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
   }
 
   function viewTeam(id) {
@@ -567,7 +599,7 @@
     const r = st[pos];
     const sc = scorers().filter(x => x.team === id && x.goals).sort((a, b) => b.goals - a.goals);
     return `<section class="hero"><div style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:44px;height:44px;border-radius:12px;background:${esc(t.color)}"></span>
-      <div><h1>${esc(t.name)}</h1><div class="sub">${[t.group ? `Group ${esc(t.group)}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div></div>
+      <div><h1>${esc(t.name)}</h1><div class="sub">${[t.group ? `${esc(groupName(t.group))}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div></div>
       ${r ? `<div class="stats-row"><div class="stat"><b>${r.pts}</b><span>Points</span></div><div class="stat"><b>${r.w}-${r.d}-${r.l}</b><span>W-D-L</span></div><div class="stat"><b>${r.gf}:${r.ga}</b><span>Goals</span></div></div>` : ''}
       </section>
       <div class="section"><div class="section-head"><h2>Matches</h2></div><div class="card">${ms.map(matchRow).join('') || '<div class="empty">No matches</div>'}</div></div>
@@ -662,7 +694,7 @@
     return `<section class="section"><div class="section-head"><h2>Photos</h2><a href="#/gallery">See all ${S.gallery.length}${ic('arrow')}</a></div>
       <div class="reel${moving ? ' moving' : ''}"><div class="reel-track">${all.map(ph => card(ph)).join('')}${moving ? all.map(ph => card(ph, true)).join('') : ''}</div></div></section>`;
   }
-  const imgUrl = (ph, thumb) => `/api/gallery/img/${ph.id}${thumb ? '_t' : ''}`;
+  const imgUrl = (ph, thumb) => `/api/gallery/img/${ph.id}${thumb ? '_t' : ''}${ph.sample && TID !== 'main' ? '?t=' + TID : ''}`;
   let galFilter = '';
   function viewGallery(openId) {
     const all = S.gallery || [];
@@ -820,6 +852,7 @@
     if (adminScorers === null) loadScorers();
     const body = { live: adminLive, matches: adminMatches, teams: () => adminTeams() + adminPlayerStats(), scorers: adminScorersTab, gallery: adminGallery, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
+      <div class="editing-bar"><span>Editing <b>${HERE}</b>${S.tournament.name ? ' · ' + esc(S.tournament.name) : ''}</span><a href="${OTHER[TID].path}#/admin">${OTHER[TID].label} admin${ic('arrow')}</a></div>
       <div class="admin-head"><h2>Organiser</h2>
       <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/" aria-label="View site">${ic('eye')}<span class="lbl">View site</span></a><button class="btn ghost sm" data-share="page" aria-label="Share">${ic('share')}<span class="lbl">Share</span></button><button class="btn ghost sm" id="logout" aria-label="Log out">${ic('logout')}<span class="lbl">Log out</span></button></div></div>
       <form id="tname" class="card pad" style="margin-bottom:14px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
@@ -1034,9 +1067,33 @@
       <button class="btn green">${ic('check')}Save scorer settings</button></form>`;
   }
 
+  // Format presets: build every fixture in one go; knockout teams fill in by themselves.
+  const FORMAT_OPTS = [
+    ['league_final', 'League + Final', 'Everyone plays everyone once. 1st and 2nd play the final.', 2],
+    ['league_semis', 'League + Semi-finals + Final', 'Everyone plays everyone once. Semis: 1st v 4th and 2nd v 3rd. Winners play the final.', 4],
+    ['groups_semis', '2 groups + Semi-finals + Final', 'Groups A and B. Semis: 1st A v 2nd B and 1st B v 2nd A. Winners play the final.', 4],
+    ['league_only', 'League only', 'Everyone plays everyone once. The table decides. No knockouts.', 2],
+  ];
+  function formatCard() {
+    const T = S.tournament, started = S.matches.some(m => m.status !== 'scheduled');
+    const cur = FORMAT_OPTS.find(f => f[0] === T.format);
+    const nA = S.teams.filter(t => t.group === 'A').length, nB = S.teams.filter(t => t.group === 'B').length;
+    return `<form id="fmt" class="card pad stack fmt-card"><b>${ic('trophy', 'sm')}Format</b>
+      <div class="hint">${cur ? `Now: <b>${cur[1]}</b> · ${S.matches.length} matches.` : 'Pick how this tournament is played, then build the fixtures.'} You have <b>${S.teams.length} team${S.teams.length === 1 ? '' : 's'}</b>${nB ? ` (Group A: ${nA}, Group B: ${nB})` : ''}.</div>
+      <div class="fmt-opts">${FORMAT_OPTS.map(([k, name, desc, min]) => `<label class="fmt-opt ${T.format === k ? 'on' : ''}"><input type="radio" name="format" value="${k}" ${T.format === k ? 'checked' : ''}><span><b>${name}</b><small>${desc}${S.teams.length < min ? ` <em>Needs at least ${min} teams.</em>` : ''}</small></span></label>`).join('')}</div>
+      <div class="grid3">
+        <label class="f">Legs<select class="in" name="legs"><option value="1">Play once</option><option value="2">Home & away</option></select></label>
+        <label class="f">Pitches<input class="in" type="number" min="1" max="8" name="pitches" value="${Math.max(1, new Set(S.matches.map(m => m.pitch).filter(Boolean)).size || 1)}"></label>
+        <label class="f">Slot (min)<input class="in" type="number" min="5" name="interval" value="${(T.halfMinutes || 10) * 2 + 5}"></label>
+        <label class="f span-all"><span>First kick-off <span class="opt">· optional</span></span><input class="in" type="datetime-local" name="start" value="${toLocalInput(S.matches.filter(m => m.kickoff).sort(byKick)[0]?.kickoff || '')}"></label>
+      </div>
+      <div class="hint">${ic('info', 'sm')} Building <b>replaces all fixtures</b> of this tournament. For "2 groups", set each team's group (A or B) in Teams first. Semi-final and final teams fill in by themselves when the league or groups finish; you can still pick them by hand in Fixtures.</div>
+      ${started ? `<div class="warn">${ic('lock')}<div>Matches have already kicked off, so the format can't be rebuilt. Edit fixtures by hand in Fixtures.</div></div>` : ''}
+      <button class="btn green" ${started ? 'disabled' : ''}>${ic('calendar')}Build fixtures</button></form>`;
+  }
   function adminSettings() {
     const T = S.tournament;
-    return `<form id="settings" class="card pad stack"><b>Tournament details</b>
+    return `${formatCard()}<form id="settings" class="card pad stack"><b>Tournament details</b>
         <label class="f">Name<input class="in" name="name" value="${esc(T.name)}" required></label>
         <label class="f">Subtitle<input class="in" name="subtitle" value="${esc(T.subtitle)}" placeholder="5-a-side Football Tournament"></label>
         <div class="grid2"><label class="f">Location<input class="in" name="location" value="${esc(T.location)}"></label>
@@ -1094,10 +1151,10 @@
   // ------------------------------------------------------------------ setup wizard & referee picker
   function setupWizard() {
     openModal(`<h3>Create new tournament</h3>
-      <div class="warn">${ic('alert')}<div>This clears the current teams, matches and scores. Download a backup first if you need them.</div></div>
+      <div class="warn">${ic('alert')}<div>This clears the current teams, matches and scores of <b>${HERE}</b> only. Photos and the scorer lobby are kept. Download a backup first if you need the old data.</div></div>
       <form id="wiz" class="stack">
         <label class="f">Tournament name <input class="in" name="name" placeholder="e.g. Champions Cup 2027" autofocus></label>
-        <div><label class="f" style="margin-bottom:6px">Format</label>
+        <div><label class="f" style="margin-bottom:6px">Players per side</label>
         <div class="seg" id="wiz-fmt">${[5, 6, 7, 8, 9, 11].map(n => `<button type="button" data-n="${n}" class="${n === 7 ? 'active' : ''}">${n}s</button>`).join('')}</div></div>
         <details class="more"><summary><span>More details <span class="opt">— all optional, change any time in Settings</span></span>${ic('chevron')}</summary><div class="stack">
           <label class="f">Subtitle <span class="opt">optional</span><input class="in" name="subtitle" placeholder="e.g. Corporate Football League"></label>
@@ -1482,9 +1539,9 @@
   // Every pad action goes through here. If there's no signal it is saved on the phone
   // (localStorage), shown straight away, and sent in order — with the real time it happened —
   // when the signal returns. Event ids are made on the phone, so a resend is never duplicated.
-  let outbox = JSON.parse(localStorage.getItem('tl_outbox') || '[]');
+  let outbox = JSON.parse(localStorage.getItem('tl_outbox' + SUFFIX) || '[]');
   let flushing = false;
-  const saveOutbox = () => localStorage.setItem('tl_outbox', JSON.stringify(outbox));
+  const saveOutbox = () => localStorage.setItem('tl_outbox' + SUFFIX, JSON.stringify(outbox));
   const cid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).slice(0, 16);
   const withAgo = (type, payload, at) => {
     const ago = Math.max(0, Date.now() - at);
@@ -1585,7 +1642,7 @@
     toast(msg || 'You were logged out by the organiser');
   }
   // Check the session (logged out? allowed yet?) and tell the organiser we're still here.
-  let lastCheck = 0, checkQueued = null;
+  let lastCheck = 0, checkQueued = null, elsewhere = 0;
   async function checkScorer(force) {
     if (!scorer || (!force && Date.now() - lastCheck < 15000)) return;
     const wait = 1500 - (Date.now() - lastCheck);
@@ -1598,6 +1655,15 @@
       const res = await fetch('/api/scorer/me', { headers: { 'x-scorer-token': scorer.token } });
       const out = await res.json().catch(() => ({}));
       if (res.status === 401) return kickedOut(out.error);
+      // Shared lobby: a match given in the other tournament (Senior / U16)
+      if (res.ok && out.matches) {
+        const n = +out.matches[OTHER[TID].id] || 0, here = +out.matches[TID] || 0;
+        const was = elsewhere; elsewhere = n;
+        if (n > (was || 0)) { alertUser([60, 60, 60, 60, 120], 3); toast(`You've got a match in the ${OTHER[TID].label} tournament`); }
+        // Nothing to score here but a match there: take them straight to it.
+        if (n > 0 && here === 0 && route().name === 'score' && !route().id && !scorer.newDevice) { location.href = OTHER[TID].path + '#/score'; return; }
+        if (n !== was) render();
+      }
       if (res.ok && !!out.newDevice !== !!scorer.newDevice) {
         scorer.newDevice = !!out.newDevice; saveScorer();
         if (!scorer.newDevice) { alertUser([40, 40, 40], 2); toast('The organiser let you in. You can score now.'); }
@@ -1728,6 +1794,7 @@
         <div style="display:flex;gap:6px"><button class="btn ghost sm" id="sound-tog" aria-label="Alert sound">${ic(soundOn() ? 'radio' : 'x')}<span>${soundOn() ? 'Sound on' : 'Sound off'}</span></button>
         ${asScorer ? `<button class="btn ghost sm" id="sc-logout">${ic('logout')}<span class="lbl">Leave lobby</span></button>` : `<a class="btn ghost sm" href="#/admin">${ic('back')}<span class="lbl">Organiser</span></a>`}</div></div>
       ${offlineBar()}
+      ${asScorer && elsewhere ? `<a class="other-link" href="${OTHER[TID].path}#/score"><span class="ol-tag">${OTHER[TID].label}</span><span class="ol-txt"><b>You have ${elsewhere === 1 ? 'a match' : elsewhere + ' matches'} in the ${OTHER[TID].label} tournament</b><small>Tap to open it</small></span>${ic('arrow')}</a>` : ''}
       ${asScorer && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b><br>Ask them to tap <b>Allow</b> next to your name. This screen updates by itself.</div></div>` : ''}
       <div class="section"><div class="section-head"><h2>${asScorer ? 'Your match' : 'Open a match to score'}</h2></div>
         ${mine.map(m => lobbyCard(m, true)).join('') || `<div class="card waiting"><span class="wait-dot"></span><div><b>Waiting for a match</b><div class="hint">Keep this screen open. When the organiser gives you a match it appears here and your phone buzzes.</div></div></div>`}</div>
@@ -2185,6 +2252,18 @@
         await api('setScorerControls', { controls }); toast('Scorer settings saved');
       };
     }
+    const fm = document.getElementById('fmt');
+    if (fm) {
+      fm.querySelectorAll('input[name=format]').forEach(r => r.onchange = () => fm.querySelectorAll('.fmt-opt').forEach(l => l.classList.toggle('on', l.contains(r) && r.checked)));
+      fm.onsubmit = async e => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(fm));
+        const opt = FORMAT_OPTS.find(o => o[0] === f.format);
+        if (!opt) return toast('Pick a format first');
+        if (!confirm(`Build "${opt[1]}" for ${HERE}?\n\nThis replaces all ${S.matches.length} existing fixtures of this tournament.`)) return;
+        try { const out = await api('buildFormat', { format: f.format, legs: +f.legs, pitches: +f.pitches, interval: +f.interval, start: f.start ? new Date(f.start).toISOString() : '' }); toast(`${out.matches} fixtures built · ${opt[1]}`); } catch {}
+      };
+    }
     const st = document.getElementById('settings');
     if (st) {
       st.onsubmit = async e => { e.preventDefault(); await api('saveTournament', { tournament: Object.fromEntries(new FormData(st)) }); toast('Settings saved'); };
@@ -2206,7 +2285,7 @@
 
   // first load: show this phone's newest saved copy straight away (works with no signal),
   // then anything older that arrives is ignored
-  try { const saved = JSON.parse(localStorage.getItem('tl_last_state') || 'null'); if (saved && saved.tournament) applyState({ ...saved, __local: true }); } catch {}
+  try { const saved = JSON.parse(localStorage.getItem('tl_last_state' + SUFFIX) || 'null'); if (saved && saved.tournament) applyState({ ...saved, __local: true }); } catch {}
   fetchState('?fresh=' + Date.now());
   // offline support: the app opens even with no signal (see sw.js)
   if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('/sw.js').catch(() => {});

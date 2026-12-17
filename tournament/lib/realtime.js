@@ -13,7 +13,9 @@ function supabaseConfig(env = process.env) {
   return url && anonKey ? { url, anonKey, serviceKey, channel: CHANNEL } : null;
 }
 
-async function supabaseBroadcast(cfg, version) {
+// One channel per tournament: 'tournament-live' (main) and 'tournament-live-u16'.
+const channelFor = (cfg, tid = 'main') => tid === 'main' ? cfg.channel : `${cfg.channel}-${tid}`;
+async function supabaseBroadcast(cfg, version, tid = 'main') {
   if (!cfg) return;
   const key = cfg.serviceKey || cfg.anonKey;
   const ctrl = new AbortController();
@@ -24,7 +26,7 @@ async function supabaseBroadcast(cfg, version) {
       signal: ctrl.signal,
       // New sb_ keys are not JWTs: send them only as apikey. Legacy JWT keys also go in Authorization.
       headers: { apikey: key, ...(key.startsWith('sb_') ? {} : { Authorization: `Bearer ${key}` }), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: [{ topic: cfg.channel, event: 'changed', payload: { v: version } }] }),
+      body: JSON.stringify({ messages: [{ topic: channelFor(cfg, tid), event: 'changed', payload: { v: version } }] }),
     });
     if (!res.ok) console.error('Realtime broadcast failed:', res.status, await res.text().catch(() => ''));
   } catch (e) {

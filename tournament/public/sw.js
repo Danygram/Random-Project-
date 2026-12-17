@@ -1,8 +1,8 @@
 /* Tournament Live — offline support.
  * Network first for everything (so new versions and live scores always win when there is
  * signal); if the network fails, fall back to the last copy we saw. Only GET requests. */
-const CACHE = 'tl-v3';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js'];
+const CACHE = 'tl-v4';
+const SHELL = ['/', '/u16', '/index.html', '/style.css', '/app.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

@@ -25,6 +25,7 @@ function emptyState() {
       referees: [],
       scorerControls: null, // Professional mode: null = everything allowed; else { goal: true, assist: false, ... }
       scoringMode: 'pro',   // default for every match: 'pro' (full set) or 'lite' (clock + goals + assists)
+      format: '',          // '' = manual, or a preset (see FORMATS): fixtures + knockout slots that fill themselves
       pointsWin: 3,
       pointsDraw: 1,
       announcement: '',
@@ -253,6 +254,73 @@ const STAT_KEYS = ['possession', 'shots', 'shotsOnTarget', 'corners', 'fouls', '
 const cleanFormation = f => (String(f || '').match(/\d+/g) || []).slice(0, 6).join('-') || '';
 const MATCH_FIELDS = ['stage', 'group', 'round', 'home', 'away', 'homeLabel', 'awayLabel', 'kickoff', 'pitch', 'referee'];
 
+// Format presets. Sources: 'A:1' = 1st in group A (the league is group A), 'W:<matchId>' = winner of that match.
+const FORMATS = {
+  league_only: { league: true, min: 2 },
+  league_final: { league: true, min: 2, final: ['A:1', 'A:2'] },
+  league_semis: { league: true, min: 4, semis: [['A:1', 'A:4'], ['A:2', 'A:3']] },
+  groups_semis: { league: false, min: 4, semis: [['A:1', 'B:2'], ['B:1', 'A:2']] },
+};
+const ordinalWord = n => ['', '1st', '2nd', '3rd', '4th', '5th', '6th'][n] || n + 'th';
+function srcLabel(src) {
+  const p = /^([A-Z]):(\d)$/.exec(src || '');
+  if (p) return `${ordinalWord(+p[2])} ${state.tournament.format && FORMATS[state.tournament.format]?.league ? 'League' : 'Group ' + p[1]}`;
+  if (/^W:/.test(src || '')) return 'Winner semi-final';
+  return '';
+}
+const goalsOf = (m, side) => m.events.filter(e => (e.type === 'goal' || e.type === 'og') && e.side === side).length;
+function winnerSide(m) {
+  if (m.status !== 'ft') return null;
+  const h = goalsOf(m, 'home'), a = goalsOf(m, 'away');
+  if (h !== a) return h > a ? 'home' : 'away';
+  if (m.penalties && +m.penalties.home !== +m.penalties.away) return +m.penalties.home > +m.penalties.away ? 'home' : 'away';
+  return null;
+}
+// Same order as the public table: points, goal difference, goals scored, name.
+function groupTable(g) {
+  const T = state.tournament;
+  const rows = state.teams.filter(t => t.group === g).map(t => ({ t, pts: 0, gf: 0, ga: 0 }));
+  const get = id => rows.find(r => r.t.id === id);
+  for (const m of state.matches) {
+    if (m.stage !== 'group' || m.group !== g || m.status !== 'ft') continue;
+    const H = get(m.home), A = get(m.away); if (!H || !A) continue;
+    const h = goalsOf(m, 'home'), a = goalsOf(m, 'away');
+    H.gf += h; H.ga += a; A.gf += a; A.ga += h;
+    if (h > a) H.pts += T.pointsWin; else if (h < a) A.pts += T.pointsWin; else { H.pts += T.pointsDraw; A.pts += T.pointsDraw; }
+  }
+  return rows.sort((x, y) => y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || x.t.name.localeCompare(y.t.name));
+}
+function resolveSrc(src) {
+  const p = /^([A-Z]):(\d)$/.exec(src || '');
+  if (p) {
+    const gm = state.matches.filter(m => m.stage === 'group' && m.group === p[1]);
+    if (!gm.length || gm.some(m => m.status !== 'ft')) return null; // wait until every league/group match is finished
+    return groupTable(p[1])[+p[2] - 1]?.t.id || null;
+  }
+  if (/^W:/.test(src || '')) {
+    const m = state.matches.find(x => x.id === src.slice(2)); const w = m && winnerSide(m);
+    return w ? m[w] || null : null;
+  }
+  return null;
+}
+// Fill knockout teams from their sources. Never touches a match that has kicked off, and never
+// overrides a team the organiser picked by hand (until they set it back to TBD).
+function resolveKnockouts() {
+  for (let pass = 0; pass < 3; pass++) { // semis → final in one go
+    let changed = false;
+    for (const m of state.matches) {
+      if (m.stage !== 'knockout' || m.status !== 'scheduled') continue;
+      for (const sd of ['home', 'away']) {
+        const src = m[sd + 'Src']; if (!src) continue;
+        if (m[sd] && !m[sd + 'Auto']) continue;
+        const want = resolveSrc(src);
+        if ((m[sd] || null) !== want) { m[sd] = want; m[sd + 'Auto'] = !!want; changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+}
+
 const actions = {
   saveTournament({ tournament }) {
     const t = state.tournament;
@@ -319,7 +387,7 @@ const actions = {
   // A volunteer joins the scorer lobby with name + phone. The phone number identifies them.
   // Joining again with a number already in the lobby logs the old phone out, and if they have
   // a match, they can't score until the organiser taps "Allow" (stops anyone taking over a match).
-  joinLobby({ name, phone }) {
+  joinLobby({ name, phone, busyIds = [] }) {
     const n = scorerName(name);
     const ph = cleanPhone(phone);
     let sc = state.scorers.find(x => x.phone && phoneKey(x.phone) === phoneKey(ph));
@@ -327,7 +395,7 @@ const actions = {
       if (sc.blocked) throw new HttpError(403, 'Your access was turned off by the organiser');
       sc.ver = (sc.ver || 0) + 1;
       sc.name = n;
-      if (state.matches.some(m => m.scorerId === sc.id && m.status !== 'ft')) sc.newDevice = true;
+      if (state.matches.some(m => m.scorerId === sc.id && m.status !== 'ft') || busyIds.includes(sc.id)) sc.newDevice = true;
     } else {
       if (state.scorers.length >= 60) throw new HttpError(429, 'The scorer lobby is full. Ask the organiser.');
       sc = { id: uid(), name: n, phone: ph, ver: 0, blocked: false, newDevice: false, joinedAt: Date.now() };
@@ -352,6 +420,40 @@ const actions = {
   deleteScorer({ id }) {
     state.scorers = state.scorers.filter(x => x.id !== id);
     for (const m of state.matches) if (m.scorerId === id) m.scorerId = null;
+  },
+  // Shared scorer lobby: a scorer removed in one tournament loses their matches in the other too.
+  unassignScorer({ id }) { for (const m of state.matches) if (m.scorerId === id) m.scorerId = null; },
+  // Tournament format preset: builds the league/group fixtures and the knockout matches, whose
+  // teams fill in by themselves once the league/groups (or the semi-finals) are finished.
+  buildFormat({ format, legs = 1, start, interval = 25, pitches = 1 }) {
+    const F = FORMATS[format];
+    if (!F) throw new Error('Pick a format');
+    if (state.matches.some(m => m.status !== 'scheduled')) throw new HttpError(409, 'Some matches have already kicked off. Reset them to Scheduled first, or edit fixtures by hand.');
+    if (F.league) { if (state.teams.length < F.min) throw new Error(`This format needs at least ${F.min} teams (you have ${state.teams.length})`); for (const t of state.teams) t.group = 'A'; }
+    else for (const g of ['A', 'B']) {
+      const n = state.teams.filter(t => t.group === g).length;
+      if (n < 2) throw new Error(`Group ${g} needs at least 2 teams (it has ${n}). Set each team's group in Teams.`);
+    }
+    if (!F.league && state.teams.some(t => !['A', 'B'].includes(t.group))) throw new Error('Every team must be in group A or B (Teams tab)');
+    state.matches = []; // nothing has kicked off (checked above), so start clean
+    const groupsList = F.league ? ['A'] : ['A', 'B'];
+    pitches = Math.max(1, Math.min(8, +pitches || 1));
+    const n = generateGroupFixtures(state, { groups: groupsList, legs: +legs === 2 ? 2 : 1, start, interval, pitches, replace: false });
+    state.tournament.format = format;
+    const t0 = start ? new Date(start).getTime() : NaN;
+    const slotMs = Math.max(1, +interval || 25) * 60000;
+    let slot = Math.ceil(n / pitches); // next free time slot after the league/groups
+    const at = sl => isNaN(t0) ? '' : new Date(t0 + sl * slotMs).toISOString();
+    const pitchName = i => pitches > 1 ? `Pitch ${(i % pitches) + 1}` : '';
+    const ko = (round, home, away, sl, pi, labels) => { const m = newMatch({ stage: 'knockout', round, kickoff: at(sl), pitch: pitchName(pi) }); m.homeSrc = home; m.awaySrc = away; m.homeLabel = labels ? labels[0] : srcLabel(home); m.awayLabel = labels ? labels[1] : srcLabel(away); state.matches.push(m); return m; };
+    if (F.semis) {
+      const [a, b] = F.semis;
+      const sf1 = ko('Semi-final', a[0], a[1], slot, 0);
+      const sf2 = ko('Semi-final', b[0], b[1], pitches > 1 ? slot : slot + 1, 1);
+      slot += pitches > 1 ? 1 : 2;
+      ko('Final', 'W:' + sf1.id, 'W:' + sf2.id, slot, 0, ['Winner SF1', 'Winner SF2']);
+    } else if (F.final) ko('Final', F.final[0], F.final[1], slot, 0);
+    return { matches: state.matches.length };
   },
   assignScorer({ id, scorerId, mode }) {
     const m = findMatch(id);
@@ -404,6 +506,7 @@ const actions = {
   },
   updateMatch({ match }) {
     const m = findMatch(match.id);
+    for (const sd of ['home', 'away']) if (sd in match && (match[sd] || null) !== m[sd]) m[sd + 'Auto'] = false; // organiser picked a team by hand
     for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
     if ('halfMinutes' in match) m.halfMinutes = +match.halfMinutes > 0 ? Math.min(90, Math.round(+match.halfMinutes)) : null;
     if ('penalties' in match) m.penalties = match.penalties;
@@ -500,7 +603,12 @@ const actions = {
     migrate();
   },
   reset({ demo, setup }) {
+    // Teams, matches and scores start again. The scorer lobby (shared by both tournaments) is kept,
+    // and so are the photos when starting a new tournament (delete them in Photos if not wanted).
+    const keep = { scorers: state.scorers || [], gallery: state.gallery || [] };
     state = demo ? demoState() : emptyState();
+    state.scorers = keep.scorers;
+    if (!demo) state.gallery = keep.gallery;
     if (setup) actions.saveTournament({ tournament: setup });
   },
 };
@@ -540,7 +648,7 @@ function run(s, fn) {
 function applyAction(s, type, payload, by) {
   const fn = actions[type];
   if (!fn) throw new HttpError(400, 'Unknown action');
-  return run(s, () => fn(payload || {}, by));
+  return run(s, () => { const r = fn(payload || {}, by); resolveKnockouts(); return r; });
 }
 
 const SCORER_ACTIONS = ['undoStatus', 'setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
@@ -555,12 +663,15 @@ function applyScorerAction(s, sc, type, payload) {
     if (!scorerMayDo(type, payload, m)) throw new HttpError(403, 'The organiser has turned this control off');
     const live = state.scorers.find(x => x.id === sc.id);
     if (live) live.lastSeen = Date.now();
-    return actions[type](payload, 'scorer:' + sc.name);
+    const r = actions[type](payload, 'scorer:' + sc.name);
+    resolveKnockouts();
+    return r;
   });
 }
 
 function migrateState(s) { return run(s, () => migrate()).state; }
 function newDemoState() { return demoState(); }
+function newEmptyState(name) { const s = emptyState(); if (name) s.tournament.name = name; return s; }
 
 // The public never sees scorer names or phone numbers.
 const publicState = s => ({ ...s, scorers: undefined });
@@ -575,4 +686,4 @@ function scorerFromToken(s, token, secret) {
   })) || null;
 }
 
-module.exports = { HttpError, applyAction, applyScorerAction, migrateState, newDemoState, publicState, scorerToken, scorerFromToken };
+module.exports = { HttpError, FORMATS, newEmptyState, applyAction, applyScorerAction, migrateState, newDemoState, publicState, scorerToken, scorerFromToken };

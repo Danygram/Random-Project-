@@ -22,7 +22,7 @@ if (!databaseUrl) {
     adminPassword: process.env.ADMIN_PASSWORD || 'admin',
     defaultPassword: !process.env.ADMIN_PASSWORD,
     realtime: supabase ? { mode: 'supabase', supabase } : { mode: 'poll' },
-    notify: state => supabaseBroadcast(supabase, state.updatedAt),
+    notify: (state, tid) => supabaseBroadcast(supabase, state.updatedAt, tid),
   });
 }
 
