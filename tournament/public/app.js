@@ -64,6 +64,7 @@
     image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m21 16-5-5-9 9"/>',
     chevL: '<path d="m15 6-6 6 6 6"/>',
     chevR: '<path d="m9 6 6 6-6 6"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/>',
     lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
   };
   const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -817,7 +818,7 @@
       <a href="#/" class="back-link">${ic('back', 'sm')}Back to site</a></div>`;
     const tabs = [['live', 'radio', 'Live'], ['matches', 'calendar', 'Fixtures'], ['teams', 'users', 'Teams'], ['scorers', 'pad', 'Scorers'], ['gallery', 'image', 'Photos'], ['settings', 'sliders', 'Settings']];
     if (adminScorers === null) loadScorers();
-    const body = { live: adminLive, matches: adminMatches, teams: adminTeams, scorers: adminScorersTab, gallery: adminGallery, settings: adminSettings }[adminTab]();
+    const body = { live: adminLive, matches: adminMatches, teams: () => adminTeams() + adminPlayerStats(), scorers: adminScorersTab, gallery: adminGallery, settings: adminSettings }[adminTab]();
     return `${defaultPw ? '<div class="warn">' + ic('alert') + '<div>Using the default password "admin". Set the ADMIN_PASSWORD environment variable on your server before sharing the site.</div></div>' : ''}
       <div class="admin-head"><h2>Organiser</h2>
       <div style="display:flex;gap:6px"><a class="btn sec sm" href="#/" aria-label="View site">${ic('eye')}<span class="lbl">View site</span></a><button class="btn ghost sm" data-share="page" aria-label="Share">${ic('share')}<span class="lbl">Share</span></button><button class="btn ghost sm" id="logout" aria-label="Log out">${ic('logout')}<span class="lbl">Log out</span></button></div></div>
@@ -934,6 +935,31 @@
     if (del) del.onclick = async () => { if (confirm('Delete this match?')) { await api('deleteMatch', { id: m.id }); closeModal(); toast('Deleted'); } };
   }
 
+  // Organiser only: shots, shots on target and saves per player. Only matches scored in
+  // Professional mode record these, so only those matches are counted (goals count as shots on target).
+  let pSort = 'shots';
+  function adminPlayerStats() {
+    const started = S.matches.filter(m => isLive(m) || played(m));
+    const pro = started.filter(m => modeOf(m) === 'pro');
+    const map = new Map();
+    const rowFor = (name, tid) => { const k = name.toLowerCase() + '|' + tid; if (!map.has(k)) map.set(k, { player: name, team: tid, shots: 0, on: 0, saves: 0 }); return map.get(k); };
+    pro.forEach(m => m.events.forEach(e => {
+      if (!e.player || !['goal', 'shot_on', 'shot_off', 'save'].includes(e.type)) return;
+      const r = rowFor(e.player, m[e.side]);
+      if (e.type === 'save') r.saves++;
+      else { r.shots++; if (e.type !== 'shot_off') r.on++; }
+    }));
+    const proGames = tid => pro.filter(m => m.home === tid || m.away === tid).length;
+    const rows = [...map.values()].sort((a, b) => b[pSort] - a[pSort] || b.shots - a.shots || a.player.localeCompare(b.player));
+    const lite = started.length - pro.length;
+    const th = (k, l) => `<th><button type="button" class="ps-sort ${pSort === k ? 'on' : ''}" data-psort="${k}">${l}</button></th>`;
+    return `<div class="section" style="margin-top:22px"><div class="section-head"><h2>${ic('chart')}Player stats</h2><span class="ps-lock">${ic('lock')}Only you</span></div>
+      <div class="ps-note">${ic('info')}<span>From <b>${pro.length} of ${started.length}</b> match${started.length === 1 ? '' : 'es'} played${lite ? ` · ${lite} Lite match${lite === 1 ? '' : 'es'} left out (Lite doesn't record shots or saves)` : ''}. Goals count as shots on target.</span></div>
+      <div class="card">${rows.length ? `<div class="table-wrap"><table class="std ps-table"><thead><tr><th class="team">Player</th><th title="Professional-scored matches this team played">M</th>${th('shots', 'Shots')}${th('on', 'On target')}${th('saves', 'Saves')}</tr></thead><tbody>
+        ${rows.map(r => `<tr><td class="team"><span class="ps-who"><b>${esc(r.player)}</b><small><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(team(r.team)?.name || '')}</small></span></td>
+          <td class="ps-m">${proGames(r.team)}</td>${['shots', 'on', 'saves'].map(k => `<td${pSort === k ? ' class="pts"' : ''}>${r[k]}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>` : `<div class="empty">${pro.length ? 'No shots or saves with a player picked yet' : 'No Professional-scored matches played yet'}</div>`}</div></div>`;
+  }
   function adminTeams() {
     const palette = ['#e53935', '#1e88e5', '#43a047', '#f9a825', '#8e24aa', '#fb8c00', '#00897b', '#37474f', '#d81b60', '#3949ab'];
     return `<div class="card pad stack"><b>Add team</b><form id="addteam" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1984,6 +2010,7 @@
     bindReel();
     $app.querySelectorAll('[data-more]').forEach(b => b.onclick = () => openMoreList(b.dataset.more));
     if (r.name !== 'admin') return;
+    $app.querySelectorAll('[data-psort]').forEach(b => b.onclick = () => { pSort = b.dataset.psort; render(); });
 
     const login = document.getElementById('login');
     if (login) {
