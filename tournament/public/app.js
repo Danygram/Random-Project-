@@ -183,9 +183,14 @@
   const fmtDay = iso => iso ? new Date(iso).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) : 'Date TBC';
   const dayKey = iso => iso ? new Date(iso).toDateString() : 'tbc';
 
+  // Team marker: the team's logo if one was uploaded, otherwise its colour.
+  const logoUrl = t => `/api/gallery/img/${t.logo}`;
+  const dot = (t, cls = '', fb = '#ccc', st = '') => t && t.logo
+    ? `<span class="dot logo ${cls}" style="background-image:url('${logoUrl(t)}');${st}" role="img" aria-label="${esc(t.name)} logo"></span>`
+    : `<span class="dot ${cls}" style="background:${esc(t?.color || fb)};${st}"></span>`;
   function sideName(m, side, withDot = true) {
     const t = team(m[side]);
-    if (t) return `${withDot ? `<span class="dot" style="background:${esc(t.color)}"></span>` : ''}<span class="nm">${esc(t.name)}</span>`;
+    if (t) return `${withDot ? dot(t) : ''}<span class="nm">${esc(t.name)}</span>`;
     return `${withDot ? '<span class="dot" style="background:#dfe5ee"></span>' : ''}<span class="nm placeholder">${esc(m[side + 'Label'] || 'TBD')}</span>`;
   }
   function winner(m) {
@@ -341,7 +346,7 @@
       const t = team(m[side]);
       const used = new Set(L.starters);
       const list = (L.subs && L.subs.length ? L.subs : (t?.players || []).filter(p => !used.has(p.id)).map(p => p.id)).map(id => player(m[side], id)).filter(Boolean);
-      return `<div><div class="lu-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span class="lu-name">${esc(t?.name || '')}</span><small>${esc(L.formation)}</small></div>
+      return `<div><div class="lu-head">${dot(t)}<span class="lu-name">${esc(t?.name || '')}</span><small>${esc(L.formation)}</small></div>
         ${list.length ? `<div class="sm-label">Substitutes</div>${list.map(p => `<div class="sub-row"><b>${esc(p.number)}</b> ${esc(p.name)} <small>${esc(p.pos)}</small></div>`).join('')}` : ''}</div>`;
     };
     return `<div class="section"><div class="section-head"><h2>Lineups</h2></div><div class="card pad">
@@ -391,7 +396,7 @@
       <thead><tr><th>#</th><th class="team">Team</th><th>P</th>${compact ? '' : '<th class="hide-sm">W</th><th class="hide-sm">D</th><th class="hide-sm">L</th><th class="hide-sm">GF</th><th class="hide-sm">GA</th>'}<th>GD</th><th>Pts</th>${compact ? '' : '<th class="hide-sm">Form</th>'}</tr></thead>
       <tbody>${rows.map((r, i) => `<tr class="${i < 2 ? 'q' : ''}">
         <td class="pos">${i + 1}</td>
-        <td class="team"><a href="#/team/${r.t.id}"><span class="dot" style="background:${esc(r.t.color)}"></span>${esc(r.t.name)}</a></td>
+        <td class="team"><a href="#/team/${r.t.id}">${dot(r.t)}${esc(r.t.name)}</a></td>
         <td>${r.p}</td>${compact ? '' : `<td class="hide-sm">${r.w}</td><td class="hide-sm">${r.d}</td><td class="hide-sm">${r.l}</td><td class="hide-sm">${r.gf}</td><td class="hide-sm">${r.ga}</td>`}
         <td>${r.gf - r.ga > 0 ? '+' : ''}${r.gf - r.ga}</td><td class="pts">${r.pts}</td>
         ${compact ? '' : `<td class="hide-sm"><span class="form">${r.form.slice(-5).map(f => `<i class="${f}">${f}</i>`).join('')}</span></td>`}
@@ -526,7 +531,7 @@
         <div class="t">${dotFor(m, 'away')}${nameFor(m, 'away')}</div>
       </div></a>`;
   }
-  const dotFor = (m, s) => `<span class="dot lg" style="background:${esc(team(m[s])?.color || '#dfe5ee')}"></span>`;
+  const dotFor = (m, s) => dot(team(m[s]), 'lg', '#dfe5ee');
   const nameFor = (m, s) => team(m[s]) ? esc(team(m[s]).name) : `<span class="placeholder">${esc(m[s + 'Label'] || 'TBD')}</span>`;
 
   function viewMatches() {
@@ -577,17 +582,17 @@
     const top = all.filter(r => r.goals).sort((a, b) => b.goals - a.goals || a.player.localeCompare(b.player));
     const ast = all.filter(r => r.assists).sort((a, b) => b.assists - a.assists || a.player.localeCompare(b.player));
     const row = (r, i, val) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 ? ic('crown') : i + 1}</div>
-      <div class="who"><b>${esc(r.player)}</b><span><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(team(r.team)?.name || '')}</span></div>
+      <div class="who"><b>${esc(r.player)}</b><span>${dot(team(r.team))}${esc(team(r.team)?.name || '')}</span></div>
       <div class="v">${val}</div></div>`;
     const teamGoals = S.teams.map(t => ({ t, g: S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + (m.home === t.id ? goals(m, 'home') : 0) + (m.away === t.id ? goals(m, 'away') : 0), 0) })).filter(x => x.g).sort((a, b) => b.g - a.g).slice(0, 8);
-    return `<div class="section"><div class="section-head"><h2>${ic('flame')}Highest scoring teams</h2></div><div class="card">${teamGoals.map((x, i) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 ? ic('crown') : i + 1}</div><div class="who"><a href="#/team/${x.t.id}" style="display:flex;gap:8px;align-items:center;font-weight:700"><span class="dot" style="background:${esc(x.t.color)}"></span>${esc(x.t.name)}</a></div><div class="v">${x.g}</div></div>`).join('') || '<div class="empty">No goals yet</div>'}</div></div>
+    return `<div class="section"><div class="section-head"><h2>${ic('flame')}Highest scoring teams</h2></div><div class="card">${teamGoals.map((x, i) => `<div class="rank-row ${i === 0 ? 'top1' : ''}"><div class="n">${i === 0 ? ic('crown') : i + 1}</div><div class="who"><a href="#/team/${x.t.id}" style="display:flex;gap:8px;align-items:center;font-weight:700">${dot(x.t)}${esc(x.t.name)}</a></div><div class="v">${x.g}</div></div>`).join('') || '<div class="empty">No goals yet</div>'}</div></div>
       <div class="section"><div class="section-head"><h2>${ic('ball')}Top scorers</h2></div><div class="card">${top.map((r, i) => row(r, i, r.goals)).join('') || '<div class="empty">No goals recorded yet</div>'}</div></div>
       <div class="section"><div class="section-head"><h2>${ic('arrow')}Top assists</h2></div><div class="card">${ast.map((r, i) => row(r, i, r.assists)).join('') || '<div class="empty">No assists recorded yet</div>'}</div></div>`;
   }
 
   function viewTeams() {
     return `<div class="section-head"><h2>Teams</h2></div><div class="card">${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `
-      <a class="list-row" href="#/team/${t.id}"><span class="dot lg" style="background:${esc(t.color)}"></span><div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? esc(groupName(t.group)) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
+      <a class="list-row" href="#/team/${t.id}">${dot(t, 'lg')}<div class="grow"><b>${esc(t.name)}</b><div class="sm">${[t.group ? esc(groupName(t.group)) : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div>›</a>`).join('') || '<div class="empty">No teams yet</div>'}</div>`;
   }
 
   function viewTeam(id) {
@@ -598,7 +603,7 @@
     const pos = st.findIndex(r => r.t.id === id);
     const r = st[pos];
     const sc = scorers().filter(x => x.team === id && x.goals).sort((a, b) => b.goals - a.goals);
-    return `<section class="hero"><div style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:44px;height:44px;border-radius:12px;background:${esc(t.color)}"></span>
+    return `<section class="hero"><div style="display:flex;gap:12px;align-items:center">${dot(t, 'xl')}
       <div><h1>${esc(t.name)}</h1><div class="sub">${[t.group ? `${esc(groupName(t.group))}${pos >= 0 ? ` · ${ordinal(pos + 1)} place` : ''}` : '', esc(t.org || '')].filter(Boolean).join(' · ')}</div></div></div>
       ${r ? `<div class="stats-row"><div class="stat"><b>${r.pts}</b><span>Points</span></div><div class="stat"><b>${r.w}-${r.d}-${r.l}</b><span>W-D-L</span></div><div class="stat"><b>${r.gf}:${r.ga}</b><span>Goals</span></div></div>` : ''}
       </section>
@@ -996,7 +1001,7 @@
   function adminPlayerStats() {
     const d = playerStatsData();
     const th = (k, l) => `<th><button type="button" class="ps-sort ${pSort === k ? 'on' : ''}" data-psort="${k}">${l}</button></th>`;
-    const who = r => `<td class="team"><span class="ps-who"><b>${esc(r.player)}</b><small><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(r.teamName)}</small></span></td><td class="ps-m">${r.m}</td>`;
+    const who = r => `<td class="team"><span class="ps-who"><b>${esc(r.player)}</b><small>${dot(team(r.team))}${esc(r.teamName)}</small></span></td><td class="ps-m">${r.m}</td>`;
     const mHead = '<th title="Professional-scored matches this team played">M</th>';
     const empty = what => `<div class="empty">${d.pro.length ? `No ${what} with a player picked yet` : 'No Professional-scored matches played yet'}</div>`;
     return `<div class="section" style="margin-top:22px"><div class="section-head"><h2>${ic('chart')}Player stats</h2><span class="ps-lock">${ic('lock')}Only you</span></div>
@@ -1041,13 +1046,15 @@
         <div style="font-size:13px;color:var(--muted)">Tip: paste many names at once — one per line — using “Bulk add”. <button class="btn sm ghost" id="bulk">Bulk add</button></div></div>
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>Teams (${S.teams.length})</h2></div><div class="card">
       ${S.teams.slice().sort((a, b) => (a.group + a.name).localeCompare(b.group + b.name)).map(t => `<form class="list-row" data-team="${t.id}">
-        <input class="color-in" type="color" name="color" value="${esc(t.color)}">
+        <input class="color-in" type="color" name="color" value="${esc(t.color)}" title="Team colour (used when there is no logo)">
+        <label class="logo-pick ${t.logo ? 'has' : ''}" title="${t.logo ? 'Change logo' : 'Add logo'}">${t.logo ? dot(t, 'lg') : ic('image')}<input type="file" accept="image/*" data-logo="${t.id}" hidden></label>
         <input class="in" name="name" value="${esc(t.name)}" aria-label="Team name">
         <input class="in" name="org" value="${esc(t.org || '')}" placeholder="Church / parish" aria-label="Church or parish">
         <input class="in" name="group" value="${esc(t.group)}" placeholder="Grp" aria-label="Group">
         <button class="btn sm sec">${ic('check')}Save</button>
         <button type="button" class="btn sm ghost" data-squad="${t.id}">${ic('users')}${(t.players || []).length}</button>
         <button type="button" class="btn sm ghost" data-deflu="${t.id}">${ic('shirt')}${t.formation ? esc(t.formation) : 'Lineup'}</button>
+        ${t.logo ? `<button type="button" class="btn sm ghost" data-logodel="${t.id}" title="Remove logo (use colour)">${ic('image')}${ic('x', 'sm')}</button>` : ''}
         <button type="button" class="btn sm ghost" data-delteam="${t.id}" title="Delete team">${ic('x')}</button></form>`).join('') || '<div class="empty">No teams yet</div>'}</div></div>`;
   }
 
@@ -1517,7 +1524,7 @@
       const evs = m.events.slice().sort((a, b) => (b.at || 0) - (a.at || 0) || (b.minute ?? 0) - (a.minute ?? 0));
       openModal(`<h3>All match events</h3><div class="hint" style="margin:-8px 0 12px">${nameFor(m, 'home')} vs ${nameFor(m, 'away')} · newest first. Delete anything that's wrong.</div>
         <div class="ev-log">${evs.map(e => `<div class="ev-item">
-          <span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
+          ${dot(team(m[e.side]))}
           <div class="grow"><b>${esc(EV_LABEL[e.type] || e.type)}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(e.assist)})</span>` : ''}
             <div class="sm">${e.minute != null ? e.minute + "' · " : ''}${esc(team(m[e.side])?.name || e.side)}${e.by && e.by !== 'admin' ? ' · by ' + esc(e.by.replace('scorer:', '')) : ''}</div></div>
           <button class="btn ghost sm" data-del-ev="${e.id}" aria-label="Delete">${ic('x')}</button></div>`).join('') || '<div class="empty">No events yet</div>'}</div>
@@ -1822,7 +1829,7 @@
           <span class="no" style="background:${esc(t?.color || '#888')}">${esc(p.number || '')}</span><span class="pn3">${esc(shortName(p.name, m[side]) || p.name)}${p.gk ? '<i>GK</i>' : ''}</span></button>`;
       const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
       return `<div class="pcol">
-        <div class="pcol-head"><span class="dot" style="background:${esc(t?.color || '#ccc')}"></span><span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
+        <div class="pcol-head">${dot(t)}<span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
         ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="--c:${esc(t?.color || '#0d6142')}" aria-label="Hold 2 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 2 s</small></span></button>` : ''}
         ${anyPlayer ? `${starters.map(tile).join('')}
         ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
@@ -1854,7 +1861,7 @@
       ${anyPlayer || anyGoal ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
       ${anyPlayer || anyGoal || can('corner') || can('offside') ? `${m.status === 'scheduled' ? `<div class="prekick">${ic('lock', 'sm')}<span>${can('clock') ? 'Tap <b>Kick off</b> to start recording. Players unlock when the match starts.' : 'Players unlock when the organiser kicks off the match.'}</span></div>` : ''}<div class="pcols ${m.status === 'scheduled' ? 'locked' : ''}" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
       <div class="section" style="margin-top:18px"><div class="section-head"><h2>Recent</h2>${m.events.length > 6 ? `<span class="hint">${m.events.length} total</span>` : ''}</div>
-        <div class="card">${recent.map(e => `<div class="ev-item"><span class="dot" style="background:${esc(team(m[e.side])?.color || '#ccc')}"></span>
+        <div class="card">${recent.map(e => `<div class="ev-item">${dot(team(m[e.side]))}
           <div class="grow"><b>${esc(EV_LABEL[e.type])}</b>${e.player ? ' · ' + esc(e.player) : ''}${e.assist ? ` <span class="opt">(assist ${esc(shortName(e.assist))})</span>` : ''}<div class="sm">${e.minute != null ? e.minute + "'" : ''}</div></div>
           ${can(e.type) ? `<button class="btn ghost sm" data-undo-ev="${e.id}" aria-label="Delete">${ic('x')}</button>` : ''}</div>`).join('') || `<div class="empty">Nothing yet.${anyPlayer ? ' Tap a player to start.' : ''}</div>`}</div></div>
     </div>`;
@@ -2215,6 +2222,28 @@
       const f = Object.fromEntries(new FormData(fm));
       await api('updateTeam', { team: { ...f, id: fm.dataset.team } });
       toast('Team saved');
+    });
+    // Team logos: shrunk on the phone (max 256 px, PNG keeps transparent backgrounds), then uploaded.
+    $app.querySelectorAll('[data-logo]').forEach(inp => inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      toast('Uploading logo…');
+      try {
+        let src; try { src = await createImageBitmap(f); } catch { src = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = URL.createObjectURL(f); }); }
+        const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight, sc = Math.min(1, 256 / Math.max(w, h));
+        const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+        c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+        let data = c.toDataURL('image/png');
+        if (data.length > 700000) { const c2 = document.createElement('canvas'); c2.width = c.width; c2.height = c.height; const x = c2.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c2.width, c2.height); x.drawImage(c, 0, 0); data = c2.toDataURL('image/jpeg', 0.9); }
+        const res = await fetch('/api/team/logo', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': token }, body: JSON.stringify({ id: inp.dataset.logo, data }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return toast(out.error || 'Logo upload failed');
+        await fresh(); toast('Logo saved');
+      } catch { toast('Could not read that image. Try a PNG or JPG.'); }
+    });
+    on('[data-logodel]', async el => {
+      if (!confirm('Remove this logo? The team colour is used instead.')) return;
+      const res = await fetch('/api/team/logo', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': token }, body: JSON.stringify({ id: el.dataset.logodel, remove: true }) });
+      if (res.ok) { await fresh(); toast('Logo removed'); } else toast('Could not remove logo');
     });
     on('[data-delteam]', el => { if (confirm('Delete this team and its unplayed matches?')) api('deleteTeam', { id: el.dataset.delteam }); });
     const bulk = document.getElementById('bulk');

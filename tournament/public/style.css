@@ -901,3 +901,13 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .fmt-opt em { color: #b45309; font-style: normal; font-weight: 700; }
 .fmt-card .hint .ic { width: 14px; height: 14px; vertical-align: -2px; }
 .std-duo > .card:only-child { grid-column: 1 / -1; }
+/* Team logos: shown instead of the colour marker when uploaded */
+.dot.logo { background-color: #fff; background-size: contain; background-position: center; background-repeat: no-repeat; border-radius: 50%; width: 16px; height: 16px; box-shadow: 0 0 0 1px rgba(0,0,0,.1); }
+.dot.logo.lg { width: 24px; height: 24px; }
+.dot.xl { width: 44px; height: 44px; border-radius: 12px; }
+.dot.logo.xl { width: 52px; height: 52px; border-radius: 50%; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+.md-head .t .dot.logo { width: 48px; height: 48px; border-radius: 50%; }
+.live-card .dot.logo.lg { width: 34px; height: 34px; }
+.logo-pick { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 1.5px dashed var(--line); display: grid; place-items: center; color: var(--muted); cursor: pointer; background: #fff; }
+.logo-pick.has { border-style: solid; }
+.logo-pick .ic { width: 18px; height: 18px; }

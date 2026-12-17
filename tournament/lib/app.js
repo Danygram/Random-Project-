@@ -141,6 +141,22 @@ function createApp({ store, notify = async () => {}, realtime = { mode: 'poll' }
       res.json({ ok: true, id });
     } catch (e) { fail(res, e); }
   });
+  // Team logo: resized on the organiser's phone, stored like gallery photos, shown instead of the colour.
+  app.post('/api/team/logo', async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
+    try {
+      const tid = tidOf(req), teamId = String(req.body?.id || '');
+      let logo = '';
+      if (!req.body?.remove) {
+        const img = decodeImage(req.body?.data);
+        if (img.buf.length > 600 * 1024) throw new core.HttpError(413, 'Logo is too large');
+        logo = crypto.randomBytes(8).toString('hex');
+        await store.putImage(logo, img.mime, img.buf);
+      }
+      await change(s => core.applyAction(s, 'updateTeam', { team: { id: teamId, logo } }, 'admin'), { tid });
+      res.json({ ok: true, logo });
+    } catch (e) { fail(res, e); }
+  });
   app.post('/api/gallery/delete', async (req, res) => {
     if (!isAdmin(req)) return res.status(401).json({ error: 'Not logged in' });
     try {

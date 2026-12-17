@@ -347,6 +347,7 @@ const actions = {
     if ('short' in team) t.short = clean(team.short).slice(0, 4).toUpperCase();
     if ('group' in team) t.group = clean(team.group).toUpperCase();
     if ('color' in team) t.color = clean(team.color) || t.color;
+    if ('logo' in team) t.logo = /^[a-f0-9]{16}$/.test(String(team.logo || '')) ? team.logo : ''; // uploaded logo (shown instead of the colour)
   },
   saveSquad({ id, players, formation, starters }) {
     const t = state.teams.find(x => x.id === id);
