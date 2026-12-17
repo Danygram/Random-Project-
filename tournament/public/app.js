@@ -938,27 +938,64 @@
   // Organiser only: shots, shots on target and saves per player. Only matches scored in
   // Professional mode record these, so only those matches are counted (goals count as shots on target).
   let pSort = 'shots';
-  function adminPlayerStats() {
+  // Who is a goalkeeper: listed as GK in the team's squad, or has made a save.
+  function playerStatsData() {
     const started = S.matches.filter(m => isLive(m) || played(m));
     const pro = started.filter(m => modeOf(m) === 'pro');
     const map = new Map();
-    const rowFor = (name, tid) => { const k = name.toLowerCase() + '|' + tid; if (!map.has(k)) map.set(k, { player: name, team: tid, shots: 0, on: 0, saves: 0 }); return map.get(k); };
+    const rowFor = (name, tid) => { const k = name.trim().toLowerCase() + '|' + tid; if (!map.has(k)) map.set(k, { player: name, team: tid, shots: 0, on: 0, saves: 0 }); return map.get(k); };
     pro.forEach(m => m.events.forEach(e => {
       if (!e.player || !['goal', 'shot_on', 'shot_off', 'save'].includes(e.type)) return;
       const r = rowFor(e.player, m[e.side]);
       if (e.type === 'save') r.saves++;
       else { r.shots++; if (e.type !== 'shot_off') r.on++; }
     }));
-    const proGames = tid => pro.filter(m => m.home === tid || m.away === tid).length;
-    const rows = [...map.values()].sort((a, b) => b[pSort] - a[pSort] || b.shots - a.shots || a.player.localeCompare(b.player));
-    const lite = started.length - pro.length;
+    const isGK = r => r.saves > 0 || (team(r.team)?.players || []).some(pl => pl.pos === 'GK' && (pl.name || '').trim().toLowerCase() === r.player.trim().toLowerCase());
+    const games = tid => pro.filter(m => m.home === tid || m.away === tid).length;
+    const all = [...map.values()].map(r => ({ ...r, gk: isGK(r), m: games(r.team), teamName: team(r.team)?.name || '' }));
+    const byName = (a, b) => a.player.localeCompare(b.player);
+    return {
+      started, pro, lite: started.length - pro.length,
+      outfield: all.filter(r => !r.gk && r.shots).sort((a, b) => b[pSort] - a[pSort] || b.shots - a.shots || byName(a, b)),
+      keepers: all.filter(r => r.gk).sort((a, b) => b.saves - a.saves || byName(a, b)),
+    };
+  }
+  function adminPlayerStats() {
+    const d = playerStatsData();
     const th = (k, l) => `<th><button type="button" class="ps-sort ${pSort === k ? 'on' : ''}" data-psort="${k}">${l}</button></th>`;
+    const who = r => `<td class="team"><span class="ps-who"><b>${esc(r.player)}</b><small><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(r.teamName)}</small></span></td><td class="ps-m">${r.m}</td>`;
+    const mHead = '<th title="Professional-scored matches this team played">M</th>';
+    const empty = what => `<div class="empty">${d.pro.length ? `No ${what} with a player picked yet` : 'No Professional-scored matches played yet'}</div>`;
     return `<div class="section" style="margin-top:22px"><div class="section-head"><h2>${ic('chart')}Player stats</h2><span class="ps-lock">${ic('lock')}Only you</span></div>
-      <div class="ps-note">${ic('info')}<span>From <b>${pro.length} of ${started.length}</b> match${started.length === 1 ? '' : 'es'} played${lite ? ` · ${lite} Lite match${lite === 1 ? '' : 'es'} left out (Lite doesn't record shots or saves)` : ''}. Goals count as shots on target.</span></div>
-      <div class="card">${rows.length ? `<div class="table-wrap"><table class="std ps-table"><thead><tr><th class="team">Player</th><th title="Professional-scored matches this team played">M</th>${th('shots', 'Shots')}${th('on', 'On target')}${th('saves', 'Saves')}</tr></thead><tbody>
-        ${rows.map(r => `<tr><td class="team"><span class="ps-who"><b>${esc(r.player)}</b><small><span class="dot" style="background:${esc(team(r.team)?.color || '#ccc')}"></span>${esc(team(r.team)?.name || '')}</small></span></td>
-          <td class="ps-m">${proGames(r.team)}</td>${['shots', 'on', 'saves'].map(k => `<td${pSort === k ? ' class="pts"' : ''}>${r[k]}</td>`).join('')}</tr>`).join('')}
-      </tbody></table></div>` : `<div class="empty">${pro.length ? 'No shots or saves with a player picked yet' : 'No Professional-scored matches played yet'}</div>`}</div></div>`;
+      <div class="ps-note">${ic('info')}<span>From <b>${d.pro.length} of ${d.started.length}</b> match${d.started.length === 1 ? '' : 'es'} played${d.lite ? ` · ${d.lite} Lite match${d.lite === 1 ? '' : 'es'} left out (Lite doesn't record shots or saves)` : ''}. Goals count as shots on target. M = Professional matches the team played.</span></div>
+      <h3 class="ps-sub">Outfield players</h3>
+      <div class="card">${d.outfield.length ? `<div class="table-wrap"><table class="std ps-table"><thead><tr><th class="team">Player</th>${mHead}${th('shots', 'Shots')}${th('on', 'On target')}</tr></thead><tbody>
+        ${d.outfield.map(r => `<tr>${who(r)}${['shots', 'on'].map(k => `<td${pSort === k ? ' class="pts"' : ''}>${r[k]}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : empty('shots')}</div>
+      <h3 class="ps-sub">Goalkeepers</h3>
+      <div class="card">${d.keepers.length ? `<div class="table-wrap"><table class="std ps-table"><thead><tr><th class="team">Goalkeeper</th>${mHead}<th>Saves</th><th>Per match</th></tr></thead><tbody>
+        ${d.keepers.map(r => `<tr>${who(r)}<td class="pts">${r.saves}</td><td>${r.m ? (r.saves / r.m).toFixed(1) : '–'}</td></tr>`).join('')}</tbody></table></div>` : empty('saves')}</div>
+      <div class="ps-dl"><button type="button" class="btn sec" id="ps-download"${d.outfield.length || d.keepers.length ? '' : ' disabled'}>${ic('download')}Download (Excel / CSV)</button><span>Goalkeepers = listed as GK in the squad, or made a save.</span></div></div>`;
+  }
+  function downloadPlayerStats() {
+    const d = playerStatsData();
+    const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const line = a => a.map(q).join(',');
+    const out = [
+      line([`${S.tournament.name || 'Tournament'} – player stats`]),
+      line([`From ${d.pro.length} of ${d.started.length} matches played (Professional scoring only${d.lite ? `; ${d.lite} Lite left out` : ''}). Goals count as shots on target. Downloaded ${new Date().toLocaleString()}`]),
+      '',
+      line(['OUTFIELD PLAYERS']), line(['Player', 'Team', 'Pro matches', 'Shots', 'On target', 'Accuracy %']),
+      ...d.outfield.map(r => line([r.player, r.teamName, r.m, r.shots, r.on, r.shots ? Math.round(r.on / r.shots * 100) : ''])),
+      '',
+      line(['GOALKEEPERS']), line(['Goalkeeper', 'Team', 'Pro matches', 'Saves', 'Saves per match']),
+      ...d.keepers.map(r => line([r.player, r.teamName, r.m, r.saves, r.m ? (r.saves / r.m).toFixed(1) : ''])),
+    ].join('\r\n');
+    const blob = new Blob(['\ufeff' + out], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `player-stats-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
   function adminTeams() {
     const palette = ['#e53935', '#1e88e5', '#43a047', '#f9a825', '#8e24aa', '#fb8c00', '#00897b', '#37474f', '#d81b60', '#3949ab'];
@@ -2011,6 +2048,7 @@
     $app.querySelectorAll('[data-more]').forEach(b => b.onclick = () => openMoreList(b.dataset.more));
     if (r.name !== 'admin') return;
     $app.querySelectorAll('[data-psort]').forEach(b => b.onclick = () => { pSort = b.dataset.psort; render(); });
+    const psd = document.getElementById('ps-download'); if (psd) psd.onclick = downloadPlayerStats;
 
     const login = document.getElementById('login');
     if (login) {
