@@ -511,7 +511,7 @@
     const o = OTHER[TID]; const sm = otherSum;
     loadOther();
     const status = sm ? (sm.live ? `<span class="ol-live"><i></i>${sm.live} live now</span>` : sm.total && sm.played === sm.total ? 'Finished · see results' : sm.next ? `Next match ${fmtTime(sm.next)}` : 'Fixtures, table & results') : 'Live scores, fixtures & table';
-    return `<a class="other-link" href="${o.path}#/"><span class="ol-tag">${o.label}</span><span class="ol-txt"><b>${o.label} tournament: tap here</b><small>${status}</small></span>${ic('arrow')}</a>`;
+    return `<a class="other-link hot" href="${o.path}#/"><span class="ol-tag">${o.label.toUpperCase()}</span><span class="ol-txt"><b>${o.label === 'U16' ? 'UNDER 16' : o.label.toUpperCase()} · TAP HERE</b><small>${status}</small></span><span class="ol-go">${ic('arrow')}</span></a>`;
   }
   // Home page: "Up next" and "Latest results" side by side, the same number of rows each;
   // the rest open in a pop-up list.

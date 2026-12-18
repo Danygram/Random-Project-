@@ -922,3 +922,20 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .cap-btn { width: 38px; padding: 0; justify-content: center; font-weight: 800; flex: none; }
 .goal-hold.holding .gh-txt { color: var(--ci, #fff); }
 .goal-hold .gh-fill { box-shadow: inset 0 0 0 2px var(--cb, transparent); }
+/* Prominent, gently "breathing" link to the other tournament (home page) */
+.other-link.hot { position: relative; background: linear-gradient(120deg, #0a4a33 0%, #0d6142 55%, #12814f 100%); border: 0; color: #fff; padding: 14px 14px 14px 12px; min-height: 72px; border-radius: 18px;
+  box-shadow: 0 10px 26px -10px rgba(13,97,66,.75); animation: olBreathe 2.6s ease-in-out infinite; overflow: hidden; }
+.other-link.hot::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.18) 50%, transparent 70%); transform: translateX(-120%); animation: olShine 3.9s ease-in-out infinite; pointer-events: none; }
+.other-link.hot .ol-tag { position: relative; min-width: 64px; height: 46px; padding: 0 10px; border-radius: 12px; background: #ffd54a; color: #0a2e20; font-size: 22px; font-weight: 900; letter-spacing: .04em; box-shadow: 0 4px 12px -4px rgba(0,0,0,.4); }
+.other-link.hot .ol-txt { position: relative; }
+.other-link.hot .ol-txt b { font-size: 16px; font-weight: 900; letter-spacing: .03em; color: #fff; }
+.other-link.hot .ol-txt small { color: rgba(255,255,255,.85); font-size: 12.5px; }
+.other-link.hot .ol-live { color: #ffd54a; }
+.other-link.hot .ol-live i { background: #ffd54a; }
+.other-link.hot .ol-go { position: relative; flex: none; width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.18); display: grid; place-items: center; animation: olNudge 1.3s ease-in-out infinite; }
+.other-link.hot .ol-go .ic { width: 20px; height: 20px; color: #fff; }
+.other-link.hot:active { filter: brightness(.95); }
+@keyframes olBreathe { 0%, 100% { box-shadow: 0 10px 26px -10px rgba(13,97,66,.75), 0 0 0 0 rgba(255,213,74,0); }
+  50% { box-shadow: 0 16px 36px -8px rgba(13,97,66,.95), 0 0 0 6px rgba(255,213,74,.45); } }
+@keyframes olShine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+@keyframes olNudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
