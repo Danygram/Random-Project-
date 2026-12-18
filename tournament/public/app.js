@@ -466,10 +466,9 @@
     const upcoming = homeLists().upcoming, results = homeLists().results;
     const totalGoals = S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
     return `${otherLink()}
-      <button type="button" class="poster" data-poster aria-label="Open the tournament poster full screen">
+      <div class="poster">
         <img src="/poster-800.jpg" srcset="/poster-800.jpg 800w, /poster-1400.jpg 1400w, /poster-2400.jpg 2400w" sizes="(min-width: 1080px) 1040px, 100vw" width="2400" height="1600" alt="${esc(T.name)} poster: 7-a-side turf football tournament, Under 16 and 16 & above categories, Friday 18 December 2026, Wembley Football Courts" fetchpriority="high">
-        <span class="poster-hint">${ic('image', 'sm')}Tap to view full poster</span>
-      </button>
+      </div>
       <section class="hero hero-slim">
         <div class="eyebrow"><i></i>${live.length ? 'Live now' : 'Tournament'}</div>
         <h1>${esc(T.subtitle || T.name)}</h1>
@@ -500,29 +499,6 @@
         <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>`;
   }
 
-  // Full-screen poster: fits the screen; tap to zoom in (then drag/scroll to read the small print).
-  function openPoster() {
-    let el = document.getElementById('poster-view');
-    if (!el) { el = document.createElement('div'); el.id = 'poster-view'; el.className = 'poster-view'; document.body.appendChild(el); }
-    el.innerHTML = `<div class="pv-bar"><span>Tap the poster to zoom</span><button type="button" data-pv-close aria-label="Close">${ic('x')}</button></div>
-      <div class="pv-scroll"><img src="/poster-2400.jpg" alt="Tournament poster"></div>`;
-    el.classList.add('open'); document.body.classList.add('modal-open');
-    const sc = el.querySelector('.pv-scroll'), img = sc.querySelector('img');
-    img.onclick = e => {
-      const r = img.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; // before the size changes
-      const zoomed = sc.classList.toggle('zoomed');
-      if (zoomed) { // keep the tapped spot under the finger
-        const go = () => { sc.scrollLeft = fx * img.offsetWidth - sc.clientWidth / 2; sc.scrollTop = fy * img.offsetHeight - sc.clientHeight / 2; };
-        requestAnimationFrame(() => requestAnimationFrame(go)); setTimeout(go, 120);
-      }
-      el.querySelector('.pv-bar span').textContent = zoomed ? 'Drag to move · tap to fit' : 'Tap the poster to zoom';
-    };
-    const close = () => { el.classList.remove('open'); document.body.classList.remove('modal-open'); document.removeEventListener('keydown', key); };
-    const key = e => { if (e.key === 'Escape') close(); };
-    el.querySelector('[data-pv-close]').onclick = close;
-    document.addEventListener('keydown', key);
-    window.addEventListener('hashchange', close, { once: true });
-  }
   // "Tap here for the other tournament" link, with a live count so people know when to switch.
   let otherSum = null, otherAt = 0;
   async function loadOther() {
@@ -2157,7 +2133,6 @@
     $app.querySelectorAll('[data-galf]').forEach(b => b.onclick = () => { galFilter = b.dataset.galf; render(); });
     bindReel();
     $app.querySelectorAll('[data-more]').forEach(b => b.onclick = () => openMoreList(b.dataset.more));
-    $app.querySelectorAll('[data-poster]').forEach(b => b.onclick = openPoster);
     if (r.name !== 'admin') return;
     $app.querySelectorAll('[data-psort]').forEach(b => b.onclick = () => { pSort = b.dataset.psort; render(); });
     const psd = document.getElementById('ps-download'); if (psd) psd.onclick = downloadPlayerStats;
