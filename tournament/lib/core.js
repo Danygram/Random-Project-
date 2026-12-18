@@ -18,6 +18,8 @@ function emptyState() {
       dates: '',
       halfMinutes: 10,     // group-stage half length
       koHalfMinutes: 0,    // knockout half length (0 = same as group stage)
+      periods: 2,          // 2 = two halves, 1 = one straight period (no half time)
+      koPeriods: 0,        // knockouts: 0 = same as groups
       playersPerSide: 7,   // 5s, 6s, 7s ... 11s
       squadMax: 0,         // 0 = no limit
       rollingSubs: true,
@@ -92,6 +94,7 @@ function newMatch(p = {}) {
     pitch: p.pitch || '',
     referee: p.referee || '',
     halfMinutes: p.halfMinutes || null, // this match only (null = stage default)
+    periods: p.periods || null,         // this match only: 1 or 2 (null = stage default)
     status: 'scheduled', // scheduled | 1h | ht | 2h | ft
     clockStart: null,
     clockOffset: 0,
@@ -327,6 +330,7 @@ const actions = {
     for (const k of ['name', 'subtitle', 'location', 'dates']) if (k in tournament) t[k] = clean(tournament[k]);
     if ('announcement' in tournament) t.announcement = String(tournament.announcement || '').slice(0, 1000);
     for (const k of ['halfMinutes', 'koHalfMinutes', 'pointsWin', 'pointsDraw', 'squadMax']) if (k in tournament) t[k] = Math.max(0, +tournament[k] || 0);
+    for (const k of ['periods', 'koPeriods']) if (k in tournament) t[k] = [1, 2].includes(+tournament[k]) ? +tournament[k] : (k === 'periods' ? 2 : 0);
     if ('playersPerSide' in tournament) t.playersPerSide = Math.min(11, Math.max(3, +tournament.playersPerSide || 7));
     if ('rollingSubs' in tournament) t.rollingSubs = !!tournament.rollingSubs && tournament.rollingSubs !== 'false';
     if ('offsides' in tournament) t.offsides = !!tournament.offsides && tournament.offsides !== 'false';
@@ -506,6 +510,7 @@ const actions = {
     const m = newMatch();
     for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
     if ('halfMinutes' in match) m.halfMinutes = +match.halfMinutes > 0 ? Math.min(90, Math.round(+match.halfMinutes)) : null;
+    if ('periods' in match) m.periods = [1, 2].includes(+match.periods) ? +match.periods : null;
     state.matches.push(m);
   },
   updateMatch({ match }) {
@@ -513,6 +518,7 @@ const actions = {
     for (const sd of ['home', 'away']) if (sd in match && (match[sd] || null) !== m[sd]) m[sd + 'Auto'] = false; // organiser picked a team by hand
     for (const k of MATCH_FIELDS) if (k in match) m[k] = match[k] || (k === 'home' || k === 'away' ? null : '');
     if ('halfMinutes' in match) m.halfMinutes = +match.halfMinutes > 0 ? Math.min(90, Math.round(+match.halfMinutes)) : null;
+    if ('periods' in match) m.periods = [1, 2].includes(+match.periods) ? +match.periods : null;
     if ('penalties' in match) m.penalties = match.penalties;
   },
   deleteMatch({ id }) {

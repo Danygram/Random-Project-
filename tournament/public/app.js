@@ -101,11 +101,19 @@
     scheduleRender();
   }
   async function fetchState(query = '') {
-    try { const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) { if (query.startsWith('?fresh=')) checkBuild(res.headers.get('x-build')); return applyState(await res.json()); } } catch {}
+    try { const sentAt = Date.now(); const res = await fetch('/api/state' + query, { cache: 'no-store' }); if (res.ok) { if (query.startsWith('?fresh=')) { checkBuild(res.headers.get('x-build')); learnSkew(res, sentAt); } return applyState(await res.json()); } } catch {}
     // no signal: use the last copy this phone saw (newer than anything the offline cache may hold)
     if (!S) { try { const st = JSON.parse(localStorage.getItem('tl_last_state' + SUFFIX) || 'null'); if (st) applyState({ ...st, __local: true }); } catch {} }
   }
   const fresh = () => fetchState('?fresh=' + Date.now());
+  // Match clocks use the server's time, so a phone whose clock is wrong still shows the right minute.
+  let skew = 0;
+  const now = () => Date.now() + skew;
+  function learnSkew(res, sentAt) {
+    const d = Date.parse(res.headers.get('date') || ''); if (!d) return;
+    const mid = (sentAt + Date.now()) / 2, s2 = d + 500 - mid; // Date header has whole seconds
+    if (Math.abs(s2) > 2500) skew = s2; else skew = 0;
+  }
   // A new version was deployed while this page was open: reload once to pick it up
   // (unsaved scorer actions live in localStorage, so nothing is lost).
   let BUILD = null;
@@ -180,8 +188,8 @@
     if (m.status === 'ht') return 'HT';
     if (!m.clockStart) return '';
     const half = halfFor(m);
-    let min = m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
-    const cap = m.status === '1h' ? half : half * 2;
+    let min = m.clockOffset + Math.floor((now() - m.clockStart) / 60000) + 1;
+    const cap = m.status === '1h' ? half : half * 2; // one-period matches never leave 1h
     if (half && min > cap) return `${cap}+${min - cap}'`;
     return `${min}'`;
   }
@@ -271,11 +279,23 @@
   const allowsFor = (m, k) => (k === 'offside' && S.tournament.offsides === false) ? false : (modeOf(m) === 'lite' ? LITE.includes(k) : orgAllows(k));
   const controlsOn = () => ALL_CONTROLS.filter(orgAllows);
   const halfFor = m => m.halfMinutes || (m.stage === 'knockout' && S.tournament.koHalfMinutes) || S.tournament.halfMinutes || 0;
+  // 1 = one straight period (kick off → full time), 2 = two halves
+  const periodsFor = m => m.periods || (m.stage === 'knockout' && S.tournament.koPeriods) || S.tournament.periods || 2;
+  // "12 min · Final 2 × 8 min": how long matches are, for the top of the home page
+  function matchLengths() {
+    const fin = S.matches.find(m => m.stage === 'knockout' && /^final$/i.test((m.round || '').trim()));
+    const rest = [...new Set(S.matches.filter(m => m !== fin).map(lenLabel).filter(Boolean))];
+    if (!S.matches.length) return S.tournament.halfMinutes ? (S.tournament.periods === 1 ? `${S.tournament.halfMinutes} min` : `2 × ${S.tournament.halfMinutes} min`) : '';
+    if (fin && lenLabel(fin) && rest.length === 1 && lenLabel(fin) !== rest[0]) return `${rest[0]} · Final ${lenLabel(fin)}`;
+    const all = [...new Set(S.matches.map(lenLabel).filter(Boolean))];
+    return all.length === 1 ? all[0] : all.join(' / ');
+  }
+  const lenLabel = m => halfFor(m) ? (periodsFor(m) === 1 ? `${halfFor(m)} min` : `2 × ${halfFor(m)} min`) : '';
   const other = side => (side === 'home' ? 'away' : 'home');
   function possPct(m) {
     const p = m.poss; if (!p) return null;
     let h = p.home || 0, a = p.away || 0;
-    if (p.side && p.since) { const d = Math.max(0, Date.now() - p.since); if (p.side === 'home') h += d; else a += d; }
+    if (p.side && p.since) { const d = Math.max(0, now() - p.since); if (p.side === 'home') h += d; else a += d; }
     if (h + a < 3000) return null;
     const hp = Math.round(h / (h + a) * 100);
     return { home: hp, away: 100 - hp };
@@ -488,7 +508,7 @@
           ${T.location ? `<span class="chip">${ic('pin')}${esc(T.location)}</span>` : ''}
           ${T.dates ? `<span class="chip">${ic('calendar')}${esc(T.dates)}</span>` : ''}
           <span class="chip">${ic('users')}${formatLabel(T.playersPerSide || 7)}</span>
-          ${T.halfMinutes ? `<span class="chip">${ic('clock')}${T.koHalfMinutes && T.koHalfMinutes !== T.halfMinutes && S.matches.some(m => m.stage === 'knockout') ? `Groups 2 × ${T.halfMinutes} · Knockouts 2 × ${T.koHalfMinutes} min` : `2 × ${T.halfMinutes} min`}</span>` : ''}
+          ${matchLengths() ? `<span class="chip">${ic('clock')}${matchLengths()}</span>` : ''}
         </div>
         <div class="stats-row">
           <div class="stat"><b>${S.teams.length}</b><span>Teams</span></div>
@@ -675,7 +695,7 @@
     const hasScorers = evs.some(e => e.type === 'goal' || e.type === 'og');
     const status = isLive(m) ? statusHtml(m) : played(m) ? 'Full time' : `${fmtDay(m.kickoff)} · ${fmtTime(m.kickoff)}`;
     return `<div class="md-head">
-        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${halfFor(m) ? ` · 2 × ${halfFor(m)} min` : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
+        <div class="crumb">${esc(stageLabel(m))}${m.pitch ? ' · ' + esc(m.pitch) : ''}${lenLabel(m) ? ` · ${lenLabel(m)}` : ''}${m.referee ? `<br>${ic('whistle')}Referee: ${esc(m.referee)}` : ''}</div>
         <div class="row">
           <a class="t" href="${team(m.home) ? '#/team/' + m.home : 'javascript:void 0'}">${dotFor(m, 'home')}${nameFor(m, 'home')}</a>
           <div class="big">${started ? `${goals(m, 'home')} - ${goals(m, 'away')}` : 'vs'}</div>
@@ -972,7 +992,7 @@
       <div class="section" style="margin-top:16px"><div class="section-head"><h2>All matches (${S.matches.length})</h2><button class="btn sm green" id="add-match">+ Add match</button></div>
         <div class="card">${S.matches.slice().sort(byKick).map(m => `<div class="list-row fx-row"><div class="grow">
           <b>${nameFor(m, 'home')} vs ${nameFor(m, 'away')}</b>
-          <div class="sm">${esc(stageLabel(m))} · ${halfFor(m) ? `2 × ${halfFor(m)} min` : ''} · ${played(m) ? `FT ${goals(m, 'home')}-${goals(m, 'away')}` : isLive(m) ? 'LIVE' : 'Scheduled'}</div>
+          <div class="sm">${esc(stageLabel(m))} · ${lenLabel(m)} · ${played(m) ? `FT ${goals(m, 'home')}-${goals(m, 'away')}` : isLive(m) ? 'LIVE' : 'Scheduled'}</div>
           <div class="fx-edit"><input class="in" type="datetime-local" data-fxkick="${m.id}" value="${toLocalInput(m.kickoff)}" aria-label="Kickoff">
             <input class="in" data-fxpitch="${m.id}" value="${esc(m.pitch || '')}" placeholder="Pitch" aria-label="Pitch"></div></div>
           <button class="btn sm sec" data-edit="${m.id}">Edit</button></div>`).join('') || '<div class="empty">No matches</div>'}</div></div>`;
@@ -992,7 +1012,8 @@
       <div class="grid2"><label class="f">Kickoff<input class="in" type="datetime-local" name="kickoff" value="${toLocalInput(m.kickoff)}"></label>
       <label class="f">Pitch / venue<input class="in" name="pitch" value="${esc(m.pitch)}" placeholder="Pitch 1"></label></div>
       <div class="grid2"><label class="f">Referee<input class="in" name="referee" value="${esc(m.referee || '')}" list="reflist" placeholder="Referee name"></label>
-      <label class="f">Half length (min)<input class="in" type="number" min="1" max="90" name="halfMinutes" value="${m.halfMinutes || ''}" placeholder="Default: ${m.stage === 'knockout' && S.tournament.koHalfMinutes ? S.tournament.koHalfMinutes : S.tournament.halfMinutes || 10}"></label></div>
+      <label class="f">Match format<select class="in" name="periods"><option value="" ${!m.periods ? 'selected' : ''}>Default (${(((m.stage === 'knockout' && S.tournament.koPeriods) || S.tournament.periods || 2) === 1) ? 'one period' : 'two halves'})</option><option value="2" ${m.periods === 2 ? 'selected' : ''}>Two halves</option><option value="1" ${m.periods === 1 ? 'selected' : ''}>One period</option></select></label>
+      <label class="f">Half / period length (min)<input class="in" type="number" min="1" max="90" name="halfMinutes" value="${m.halfMinutes || ''}" placeholder="Default: ${m.stage === 'knockout' && S.tournament.koHalfMinutes ? S.tournament.koHalfMinutes : S.tournament.halfMinutes || 10}"></label></div>
       <datalist id="reflist">${refList().map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <div class="actions">${isNew ? '' : '<button type="button" class="btn red" id="del-match" style="margin-right:auto">Delete</button>'}<button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save</button></div></form>`);
     document.getElementById('mform').onsubmit = async e => {
@@ -1139,9 +1160,11 @@
         <label class="f">Subtitle<input class="in" name="subtitle" value="${esc(T.subtitle)}" placeholder="5-a-side Football Tournament"></label>
         <div class="grid2"><label class="f">Location<input class="in" name="location" value="${esc(T.location)}"></label>
         <label class="f">Dates<input class="in" name="dates" value="${esc(T.dates)}"></label></div>
-        <div class="grid2"><label class="f">Group stage: half length (min)<input class="in" type="number" min="1" name="halfMinutes" value="${T.halfMinutes}"></label>
-        <label class="f">Knockouts: half length (min)<input class="in" type="number" min="0" name="koHalfMinutes" value="${T.koHalfMinutes || ''}" placeholder="Same as groups"></label></div>
-        <div class="hint" style="margin-top:-4px">Need a different length for one match (e.g. the final)? Set it in Fixtures → Edit.</div>
+        <div class="grid2"><label class="f">Group stage: half / period length (min)<input class="in" type="number" min="1" name="halfMinutes" value="${T.halfMinutes}"></label>
+        <label class="f">Knockouts: half / period length (min)<input class="in" type="number" min="0" name="koHalfMinutes" value="${T.koHalfMinutes || ''}" placeholder="Same as groups"></label></div>
+        <div class="grid2"><label class="f">Group stage: match format<select class="in" name="periods"><option value="2" ${(T.periods || 2) === 2 ? 'selected' : ''}>Two halves</option><option value="1" ${T.periods === 1 ? 'selected' : ''}>One period (no half time)</option></select></label>
+        <label class="f">Knockouts: match format<select class="in" name="koPeriods"><option value="0" ${!T.koPeriods ? 'selected' : ''}>Same as groups</option><option value="2" ${T.koPeriods === 2 ? 'selected' : ''}>Two halves</option><option value="1" ${T.koPeriods === 1 ? 'selected' : ''}>One period</option></select></label></div>
+        <div class="hint" style="margin-top:-4px">With one period, the length above is the whole match. Need something different for one match (e.g. the final)? Set it in Fixtures → Edit.</div>
         <div class="grid2"><label class="f">Points for win<input class="in" type="number" min="0" name="pointsWin" value="${T.pointsWin}"></label>
         <label class="f">Points for draw<input class="in" type="number" min="0" name="pointsDraw" value="${T.pointsDraw}"></label></div>
         <label class="f">Announcement (shown on home page)<textarea class="in" name="announcement" rows="3">${esc(T.announcement)}</textarea></label>
@@ -1437,7 +1460,7 @@
   }
   const scorerName = id => (adminScorers || []).find(x => x.id === id)?.name || (id ? 'Assigned' : '');
   const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  const online = sc => sc.lastSeen && Date.now() - sc.lastSeen < 75000;
+  const online = sc => sc.lastSeen && now() - sc.lastSeen < 75000;
   const seenLabel = sc => online(sc) ? 'Online' : sc.lastSeen ? `Seen ${ago(sc.lastSeen)}` : 'Not joined yet';
   const scoreUrl = () => `${location.origin}${location.pathname}#/score`;
   const activeFor = id => S.matches.filter(m => m.scorerId === id && m.status !== 'ft').sort(byKick);
@@ -1857,7 +1880,7 @@
     const can = k => padCan(m, k);
     const anyPlayer = TILE_ACTS.some(can);
     const anyGoal = can('goal') || can('og');
-    const next = { scheduled: ['1h', 'play', 'Kick off', 'green'], '1h': ['ht', 'pause', 'Half time', 'dark'], ht: ['2h', 'play', 'Start 2nd half', 'green'], '2h': ['ft', 'flag', 'Full time', 'dark'], ft: null }[m.status];
+    const next = { scheduled: ['1h', 'play', 'Kick off', 'green'], '1h': periodsFor(m) === 1 ? ['ft', 'flag', 'Full time', 'dark'] : ['ht', 'pause', 'Half time', 'dark'], ht: ['2h', 'play', 'Start 2nd half', 'green'], '2h': ['ft', 'flag', 'Full time', 'dark'], ft: null }[m.status];
     const pp = possPct(m);
     const col = side => {
       const t = team(m[side]); const ps = padPlayers(m, side);
@@ -1928,7 +1951,7 @@
   // Match minute on this phone right now (so a goal saved offline keeps its real minute)
   function minuteNow(m) {
     if (!m || !m.clockStart) return m && m.status === 'ht' ? halfFor(m) : '';
-    return m.clockOffset + Math.floor((Date.now() - m.clockStart) / 60000) + 1;
+    return m.clockOffset + Math.floor((now() - m.clockStart) / 60000) + 1;
   }
   async function record(mid, side, type, tile, extra = {}) {
     const name = tile?.dataset.name || '';
@@ -2124,7 +2147,7 @@
     const live = m && (m.status === '1h' || m.status === '2h');
     const blocked = m && scorer && m.scorerId === scorer.id && scorer.newDevice;
     if (!m || !live || blocked || !canScore(m) || !padCan(m, 'possession') || m.poss?.side) { if (possAlertFor) hidePossAlert(); return; }
-    const idle = Date.now() - (m.poss?.stoppedAt || m.clockStart || Date.now());
+    const idle = now() - (m.poss?.stoppedAt || m.clockStart || now());
     const modalOpen = !document.getElementById('modal').classList.contains('hidden');
     if (modalOpen) { if (possAlertFor) hidePossAlert(); return; } // don't cover a menu the scorer is using
     if (idle < 20000 || Date.now() < (possSnooze[m.id] || 0) || possAlertFor === m.id) return;
