@@ -146,6 +146,11 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fresh(); });
   window.addEventListener('online', fresh);
 
+  // Public pages: who runs the tournament (no organiser link here; organisers use /#/admin directly).
+  const orgFooter = () => `<footer class="org-foot">
+      <span class="of-logos"><img src="/brand-mgocsm.png" alt="MGOCSM crest" width="58" height="59"><img src="/brand-church.png" alt="St. Mary's Indian Orthodox Cathedral crest" width="86" height="96"></span>
+      <span class="of-txt"><b>A tournament by <em>MGOCSM</em></b><small>A spiritual wing of St. Mary's Indian Orthodox Cathedral, Kingdom of Bahrain</small></span>
+    </footer>`;
   // While a scorer is holding GOAL / Half time / a player, the pad must not be redrawn under their
   // finger (that would drop the hold, or let it fire after they let go). Redraw right after instead.
   let holdingNow = false, holdSafety = null;
@@ -461,7 +466,7 @@
     document.body.classList.toggle('scorer-mode', r.name === 'score');
     if (r.name === 'score') { $app.innerHTML = viewScore(r.id); bindScore(r.id); return; }
     const views = { gallery: viewGallery, home: viewHome, matches: viewMatches, standings: viewStandings, bracket: viewBracket, stats: viewStats, team: viewTeam, match: viewMatch, teams: viewTeams, admin: viewAdmin };
-    $app.innerHTML = (views[r.name] || viewHome)(r.id) + (r.name === 'admin' ? '' : `<footer class="foot">Scores update live &nbsp;·&nbsp; <a href="#/teams">All teams</a> &nbsp;·&nbsp; <a href="#/admin">Organiser login</a></footer>`);
+    $app.innerHTML = (views[r.name] || viewHome)(r.id) + (['admin', 'score'].includes(r.name) ? '' : orgFooter());
     bindView(r);
   }
 

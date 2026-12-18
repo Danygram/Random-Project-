@@ -957,3 +957,12 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .champ-txt small { font-size: 11px; font-weight: 900; letter-spacing: .18em; }
 .champ-txt b { font-size: 21px; font-weight: 900; line-height: 1.15; display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
 .champ-txt span { font-size: 13px; font-weight: 600; opacity: .85; }
+/* Public footer: organised by MGOCSM, St. Mary's Indian Orthodox Cathedral */
+.org-foot { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 26px 0 4px; padding: 10px 14px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow); }
+.of-logos { display: flex; align-items: center; gap: 8px; flex: none; }
+.of-logos img { height: 34px; width: auto; display: block; }
+.of-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.25; }
+.of-txt b { font-size: 13px; font-weight: 800; color: #5b1520; }
+.of-txt b em { font-style: normal; color: #e0592a; letter-spacing: .02em; }
+.of-txt small { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+@media (max-width: 380px) { .of-logos img { height: 30px; } .of-txt small { font-size: 11px; } }
