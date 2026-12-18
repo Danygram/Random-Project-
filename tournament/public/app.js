@@ -146,7 +146,13 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fresh(); });
   window.addEventListener('online', fresh);
 
+  // While a scorer is holding GOAL / Half time / a player, the pad must not be redrawn under their
+  // finger (that would drop the hold, or let it fire after they let go). Redraw right after instead.
+  let holdingNow = false, holdSafety = null;
+  const holdStart = () => { holdingNow = true; clearTimeout(holdSafety); holdSafety = setTimeout(holdEnd, 6000); };
+  function holdEnd() { clearTimeout(holdSafety); if (!holdingNow) return; holdingNow = false; if (pendingRender) { pendingRender = false; scheduleRender(); } }
   function scheduleRender() {
+    if (holdingNow && route().name === 'score') { pendingRender = true; return; }
     const a = document.activeElement;
     if (['admin', 'score'].includes(route().name) && a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { pendingRender = true; return; }
     if (!document.getElementById('modal').classList.contains('hidden') && ['admin', 'score'].includes(route().name)) { pendingRender = true; return; }
@@ -465,7 +471,7 @@
     const live = S.matches.filter(isLive).sort(byKick);
     const upcoming = homeLists().upcoming, results = homeLists().results;
     const totalGoals = S.matches.filter(m => isLive(m) || played(m)).reduce((n, m) => n + goals(m, 'home') + goals(m, 'away'), 0);
-    return `${otherLink()}
+    return `${otherLink()}${championBanner()}
       <div class="poster">
         <img src="/poster-800.jpg" srcset="/poster-800.jpg 800w, /poster-1400.jpg 1400w, /poster-2400.jpg 2400w" sizes="(min-width: 1080px) 1040px, 100vw" width="2400" height="1600" alt="${esc(T.name)} poster: 7-a-side turf football tournament, Under 16 and 16 & above categories, Friday 18 December 2026, Wembley Football Courts" fetchpriority="high">
       </div>
@@ -499,6 +505,18 @@
         <div class="btn-row"><button class="btn wa" data-share="wa-page">${ic('chat')}WhatsApp</button><button class="btn sec" data-share="page">${ic('link')}Copy & share</button></div></div>`;
   }
 
+  // When the final is over: a "Champions" banner at the top of the home page and the bracket.
+  function championBanner() {
+    const fin = S.matches.filter(m => m.stage === 'knockout' && /^final$/i.test((m.round || '').trim())).sort(byKick).pop();
+    const w = fin && winner(fin);
+    if (!w) return '';
+    const champ = team(fin[w]), lose = other(w), ru = team(fin[lose]);
+    if (!champ) return '';
+    const pens = fin.penalties && +fin.penalties.home !== +fin.penalties.away ? ` · pens ${+fin.penalties[w]}-${+fin.penalties[lose]}` : '';
+    return `<a class="champ" href="#/match/${fin.id}"><span class="champ-cup">${ic('trophy')}</span>
+      <span class="champ-txt"><small>CHAMPIONS</small><b>${dot(champ, 'lg')}${esc(champ.name)}</b>
+      <span>Beat ${esc(ru?.name || 'the runners-up')} ${goals(fin, w)}-${goals(fin, lose)} in the final${pens}</span></span></a>`;
+  }
   // "Tap here for the other tournament" link, with a live count so people know when to switch.
   let otherSum = null, otherAt = 0;
   async function loadOther() {
@@ -579,7 +597,7 @@
     const rounds = koRounds();
     if (!rounds.length) return '<div class="card"><div class="empty">The knockout bracket will appear here</div></div>';
     const ko = S.matches.filter(m => m.stage === 'knockout').sort(byKick);
-    return `<div class="section-head"><h2>Knockout stage</h2></div><div class="bracket">${rounds.map(r => `
+    return `${championBanner()}<div class="section-head"><h2>Knockout stage</h2></div><div class="bracket">${rounds.map(r => `
       <div class="b-col"><h3>${esc(r)}</h3><div class="b-list">${ko.filter(m => (m.round || 'Knockout') === r).map(m => {
         const w = winner(m), started = isLive(m) || played(m);
         const row = s => `<div class="b-row ${w === s ? 'win' : ''}"><span style="display:flex;gap:8px;align-items:center;min-width:0">${sideName(m, s)}</span><b>${started ? goals(m, s) : ''}${m.penalties && played(m) ? ` <small>(${+m.penalties[s]})</small>` : ''}</b></div>`;
@@ -2015,12 +2033,12 @@
     if (sh) {
       let timer = null, started = 0, done = false;
       const label = { ht: 'Half time', ft: 'Full time' }[sh.dataset.statushold];
-      const stop = hint => { if (!timer) return; clearTimeout(timer); timer = null; sh.classList.remove('holding'); if (hint && Date.now() - started > 120) toast(`Keep holding for 3 seconds to set ${label}`); };
+      const stop = hint => { if (!timer) return; clearTimeout(timer); timer = null; sh.classList.remove('holding'); holdEnd(); if (hint && Date.now() - started > 120) toast(`Keep holding for 3 seconds to set ${label}`); };
       sh.addEventListener('contextmenu', e => e.preventDefault());
       sh.addEventListener('pointerdown', e => {
-        e.preventDefault(); done = false; started = Date.now(); sh.classList.add('holding'); buzz(10);
+        e.preventDefault(); done = false; started = Date.now(); sh.classList.add('holding'); buzz(10); holdStart();
         timer = setTimeout(async () => {
-          timer = null; done = true; sh.classList.remove('holding'); buzz([40, 30, 40]);
+          timer = null; done = true; sh.classList.remove('holding'); buzz([40, 30, 40]); holdEnd();
           const to = sh.dataset.statushold;
           if (await padApi('setStatus', { id, status: to })) undoToast(label, () => padApi('undoStatus', { id, from: to }));
         }, 3000);
@@ -2043,15 +2061,15 @@
       let timer = null, started = 0;
       const stop = (showHint) => {
         if (!timer) return;
-        clearTimeout(timer); timer = null; btn.classList.remove('holding');
+        clearTimeout(timer); timer = null; btn.classList.remove('holding'); holdEnd();
         if (showHint && Date.now() - started > 120) toast('Keep holding GOAL for 2 seconds');
       };
       btn.addEventListener('contextmenu', e => e.preventDefault());
       btn.addEventListener('pointerdown', e => {
         e.preventDefault();
         if (notStarted()) return;
-        started = Date.now(); btn.classList.add('holding'); buzz(10);
-        timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); }, 2000);
+        started = Date.now(); btn.classList.add('holding'); buzz(10); holdStart();
+        timer = setTimeout(() => { timer = null; btn.classList.remove('holding'); buzz([40, 30, 40]); goalPicker(id, btn.dataset.goalhold); holdEnd(); }, 2000);
       });
       btn.addEventListener('pointerup', () => { if (!timer && Date.now() - started >= 2000) buzz(20); stop(true); }); // iPhone: haptic on the touch
       btn.addEventListener('pointerleave', () => stop(false));
@@ -2062,17 +2080,17 @@
     const pad = document.getElementById('pcols');
     if (!pad) return;
     let press = null;
-    const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('holding'); } press = null; };
+    const clear = () => { if (press) { clearTimeout(press.timer); press.tile.classList.remove('holding'); } press = null; holdEnd(); };
     pad.addEventListener('contextmenu', e => { if (e.target.closest('.ptile')) e.preventDefault(); });
     pad.addEventListener('pointerdown', e => {
       const tile = e.target.closest('.ptile'); if (!tile) return;
       if (notStarted()) return;
       clear();
-      tile.classList.add('holding');
+      tile.classList.add('holding'); holdStart();
       press = { tile, x: e.clientX, y: e.clientY, fired: false, at: Date.now(), timer: setTimeout(() => {
         if (!press) return;
         press.fired = true; tile.classList.remove('holding'); tile.classList.add('fired'); setTimeout(() => tile.classList.remove('fired'), 400);
-        buzz(15); actionSheet(id, tile);
+        buzz(15); actionSheet(id, tile); holdEnd();
       }, 500) };
     });
     pad.addEventListener('pointermove', e => { if (press && !press.fired && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clear(); }); // scrolling, not pressing

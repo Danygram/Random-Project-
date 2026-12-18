@@ -948,3 +948,12 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .hero.hero-slim .stats-row { margin-top: 14px; }
 @media (max-width: 819px) { .poster { margin-left: -14px; margin-right: -14px; width: calc(100% + 28px); border-radius: 0; box-shadow: none; } }
 
+/* Champions banner (after the final) */
+.champ { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; padding: 16px; border-radius: 20px; color: #3b2a00;
+  background: linear-gradient(135deg, #fff3c4 0%, #ffd54a 45%, #f0b429 100%); box-shadow: 0 14px 30px -14px rgba(176,120,0,.75), inset 0 0 0 1px rgba(255,255,255,.5); }
+.champ-cup { flex: none; width: 56px; height: 56px; border-radius: 16px; background: #3b2a00; display: grid; place-items: center; }
+.champ-cup .ic { width: 32px; height: 32px; color: #ffd54a; }
+.champ-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.champ-txt small { font-size: 11px; font-weight: 900; letter-spacing: .18em; }
+.champ-txt b { font-size: 21px; font-weight: 900; line-height: 1.15; display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
+.champ-txt span { font-size: 13px; font-weight: 600; opacity: .85; }
