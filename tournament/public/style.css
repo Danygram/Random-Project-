@@ -939,3 +939,23 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
   50% { box-shadow: 0 16px 36px -8px rgba(13,97,66,.95), 0 0 0 6px rgba(255,213,74,.45); } }
 @keyframes olShine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
 @keyframes olNudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
+/* Event poster at the top of the home page */
+.poster { display: block; width: 100%; padding: 0; border: 0; margin: 0 0 12px; background: #0a1a3a; border-radius: 20px; overflow: hidden; position: relative; cursor: zoom-in; box-shadow: 0 14px 34px -14px rgba(10,26,58,.6); }
+.poster img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; }
+.poster-hint { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; background: #0a1a3a; color: rgba(255,255,255,.9); font-size: 12.5px; font-weight: 700; }
+.poster-hint .ic { width: 14px; height: 14px; }
+.hero.hero-slim { padding: 18px 18px 16px; }
+.hero.hero-slim h1 { font-size: clamp(22px, 5.4vw, 32px); }
+.hero.hero-slim .meta { margin-top: 12px; }
+.hero.hero-slim .stats-row { margin-top: 14px; }
+@media (max-width: 819px) { .poster { margin-left: -14px; margin-right: -14px; width: calc(100% + 28px); border-radius: 0; box-shadow: none; } }
+/* Full-screen poster viewer */
+.poster-view { position: fixed; inset: 0; z-index: 95; background: #050b18; display: none; flex-direction: column; }
+.poster-view.open { display: flex; }
+.pv-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px 16px; color: rgba(255,255,255,.85); font-size: 13px; font-weight: 700; }
+.pv-bar button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14); color: #fff; display: grid; place-items: center; }
+.pv-scroll { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; -webkit-overflow-scrolling: touch; padding-bottom: env(safe-area-inset-bottom); }
+.pv-scroll img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.pv-scroll.zoomed { display: block; }
+.pv-scroll.zoomed img { max-width: none; max-height: none; width: max(280vw, 1800px); cursor: zoom-out; }
+@media (min-width: 900px) { .pv-scroll.zoomed img { width: 2400px; } }
