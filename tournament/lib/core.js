@@ -104,6 +104,8 @@ function newMatch(p = {}) {
     scorerId: null, // sideline scorer allowed to enter this match
     scoringMode: null, // this match only: 'pro' | 'lite' (null = tournament default)
     showStats: true,   // organiser can hide this match's stats from the public
+    ftAt: null,        // when full time was set (scorers get a short grace window, then it locks)
+    locked: null,      // organiser override: true = locked, false = unlocked, null = automatic
     poss: { home: 0, away: 0, side: null, since: null }, // live possession clock (ms)
     events: [], // { id, type: goal|og|yellow|red, side: home|away, player, minute }
   };
@@ -488,6 +490,8 @@ const actions = {
   deletePhoto({ id }) { state.gallery = state.gallery.filter(x => x.id !== id); },
   removeSamplePhotos() { state.gallery = state.gallery.filter(x => !x.sample); },
   setShowStats({ id, show }) { findMatch(id).showStats = !!show; },
+  // Organiser only: lock / unlock a finished match for scorers.
+  setMatchLock({ id, locked }) { const m = findMatch(id); m.locked = !!locked; },
   assignScorerPitch({ pitch, scorerId, mode }) {
     if (scorerId && !state.scorers.some(x => x.id === scorerId)) throw new Error('Scorer not found');
     let n = 0;
@@ -529,6 +533,8 @@ const actions = {
     const half = halfFor(m), t = actionTime(ago);
     if (!['scheduled', '1h', 'ht', '2h', 'ft'].includes(status)) throw new Error('Bad status');
     if (m.status === status) return; // sent twice (offline retry): nothing to do
+    if (status === 'ft') { m.ftAt = t; m.locked = null; } // locks for scorers after the grace window
+    else if (m.status === 'ft') { m.ftAt = null; m.locked = null; }
     // remember where we were, so half time / full time / 2nd half can be undone
     m.statusLog = (m.statusLog || []).concat([{ status: m.status, clockStart: m.clockStart, clockOffset: m.clockOffset }]).slice(-10);
     m.status = status;
@@ -661,6 +667,15 @@ function applyAction(s, type, payload, by) {
   return run(s, () => { const r = fn(payload || {}, by); resolveKnockouts(); return r; });
 }
 
+// Finished matches lock for scorers LOCK_GRACE after full time (time to fix a mistake), or straight
+// away if the organiser locks them. The organiser can unlock (and lock again) at any time.
+const LOCK_GRACE = 3 * 60000;
+function lockedForScorers(m) {
+  if (m.status !== 'ft') return false;
+  if (m.locked === true) return true;
+  if (m.locked === false) return false;
+  return Date.now() - (m.ftAt || 0) > LOCK_GRACE;
+}
 const SCORER_ACTIONS = ['undoStatus', 'setStatus', 'addEvent', 'removeEvent', 'setAssist', 'setPossession'];
 
 // Scorer action: checks the match is theirs and the control is switched on, then applies it.
@@ -670,6 +685,7 @@ function applyScorerAction(s, sc, type, payload) {
     const m = state.matches.find(x => x.id === payload.id);
     if (sc.newDevice) throw new HttpError(403, 'Waiting for the organiser to allow this phone');
     if (!m || m.scorerId !== sc.id) throw new HttpError(403, 'This match is not assigned to you');
+    if (lockedForScorers(m)) throw new HttpError(403, 'This match is locked. Only the organiser can change it now.');
     if (!scorerMayDo(type, payload, m)) throw new HttpError(403, 'The organiser has turned this control off');
     const live = state.scorers.find(x => x.id === sc.id);
     if (live) live.lastSeen = Date.now();

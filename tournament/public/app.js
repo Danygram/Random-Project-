@@ -290,6 +290,10 @@
     const all = [...new Set(S.matches.map(lenLabel).filter(Boolean))];
     return all.length === 1 ? all[0] : all.join(' / ');
   }
+  // Finished matches lock for scorers 3 minutes after full time (or when the organiser locks them).
+  const LOCK_GRACE = 3 * 60000;
+  const lockedForScorers = m => m.status === 'ft' && (m.locked === true || (m.locked !== false && now() - (m.ftAt || 0) > LOCK_GRACE));
+  const lockLeft = m => m.status === 'ft' && m.locked == null && m.ftAt ? Math.max(0, LOCK_GRACE - (now() - m.ftAt)) : 0;
   const lenLabel = m => halfFor(m) ? (periodsFor(m) === 1 ? `${halfFor(m)} min` : `2 × ${halfFor(m)} min`) : '';
   const other = side => (side === 'home' ? 'away' : 'home');
   function possPct(m) {
@@ -964,6 +968,7 @@
         ${tool(`data-stats="${m.id}"`, 'chart', 'Stats', m.stats ? ic('check', 'ok') : '')}
         ${m.stage === 'knockout' ? tool(`data-pens="${m.id}"`, 'ball', 'Penalties') : ''}
         ${canUndoStatus(m) ? tool(`data-undostat="${m.id}|${m.status}"`, 'reset', UNDO_LABEL[m.status]) : ''}
+        ${m.status === 'ft' ? tool(`data-lock="${m.id}" data-on="${lockedForScorers(m) ? '1' : ''}"`, 'lock', lockedForScorers(m) ? 'Locked · unlock' : lockLeft(m) ? `Lock now (auto in ${Math.ceil(lockLeft(m) / 60000)} min)` : 'Unlocked · lock') : ''}
         ${m.status !== 'scheduled' ? tool(`data-undo="${m.id}"`, 'x', 'Reset match') : ''}
       </div></div>`;
   }
@@ -1873,9 +1878,21 @@
   const ruleAllows = k => !(k === 'offside' && S.tournament.offsides === false); // tournament rules beat everything
   // The match's scoring mode shapes the pad for everyone on it (organiser included):
   // Lite = clock + GOAL only. In Professional, scorers get what Scorer settings allow; the organiser gets everything.
-  const padCan = (m, k) => ruleAllows(k) && (modeOf(m) === 'lite' ? LITE.includes(k) : ((scorer && m.scorerId === scorer.id) ? orgAllows(k) : true));
+  const padCan = (m, k) => !(scorer && m.scorerId === scorer.id && !token && lockedForScorers(m)) && ruleAllows(k) && (modeOf(m) === 'lite' ? LITE.includes(k) : ((scorer && m.scorerId === scorer.id) ? orgAllows(k) : true));
   const PLAYER_ACTS = ['goal', 'og', 'shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red'];
   const TILE_ACTS = ['shot_off', 'shot_on', 'save', 'interception', 'tackle', 'foul', 'yellow', 'red']; // goals go through the team GOAL button
+  // Lock notice on the pad (scorer: locked / time left to fix mistakes; organiser: lock control)
+  let lockTimer = null;
+  function lockNote(m) {
+    if (m.status !== 'ft') return '';
+    const left = lockLeft(m), locked = lockedForScorers(m);
+    clearTimeout(lockTimer); if (left > 0) lockTimer = setTimeout(scheduleRender, left + 800); // flip to locked on time
+    const mmss = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+    if (token) return `<div class="lock-note ${locked ? 'on' : ''}">${ic('lock', 'sm')}<span>${locked ? '<b>Locked for scorers.</b> You can still edit as organiser.' : left ? `<b>Locks for scorers in ${mmss(left)}.</b>` : '<b>Unlocked:</b> the scorer can change this match.'}</span>
+      <button class="btn sm ${locked ? 'ghost' : 'dark'}" data-padlock="${locked ? '' : '1'}">${locked ? 'Unlock' : 'Lock now'}</button></div>`;
+    if (locked) return `<div class="lock-note on">${ic('lock', 'sm')}<span><b>Match finished and locked.</b> Only the organiser can change it now.</span></div>`;
+    return left ? `<div class="lock-note">${ic('clock', 'sm')}<span><b>Full time.</b> You have ${mmss(left)} to fix any mistake, then this match locks.</span></div>` : '';
+  }
   function viewPad(m) {
     const can = k => padCan(m, k);
     const anyPlayer = TILE_ACTS.some(can);
@@ -1900,6 +1917,7 @@
     const live = m.status === '1h' || m.status === '2h';
     return `<div class="pad">
       ${offlineBar()}
+      ${lockNote(m)}
       ${scorer && m.scorerId === scorer.id && scorer.newDevice ? `<div class="warn">${ic('lock')}<div><b>Waiting for the organiser to allow this phone.</b> You can't score until they tap Allow.</div></div>` : ''}
       <div class="pad-top">
         <a href="#/score" class="pad-back" aria-label="Back to lobby">${ic('back')}</a>
@@ -1907,7 +1925,7 @@
         <div class="pad-status">${statusHtml(m) || `<span class="sched">${fmtTime(m.kickoff)}</span>`}</div>
       </div>
       <div class="pad-score"><span class="t">${nameFor(m, 'home')}</span><b>${goals(m, 'home')} – ${goals(m, 'away')}</b><span class="t">${nameFor(m, 'away')}</span></div>
-      ${!can('clock') ? `<div class="hint pad-note">${ic('clock', 'sm')}${m.status === 'scheduled' ? 'Waiting for the organiser to start the match' : 'The organiser controls the match clock'}</div>`
+      ${!can('clock') ? (m.status === 'ft' && lockedForScorers(m) ? '' : `<div class="hint pad-note">${ic('clock', 'sm')}${m.status === 'scheduled' ? 'Waiting for the organiser to start the match' : 'The organiser controls the match clock'}</div>`)
         : next ? (['ht', 'ft'].includes(next[0])
             ? `<button class="status-hold ${next[0]}" data-statushold="${next[0]}"><span class="gh-fill"></span><span class="gh-txt">${ic(next[1])}<b>${next[2]}</b><small>hold 3 s</small></span></button>`
             : `<button class="btn ${next[3]} status-main" data-pstatus="${next[0]}">${ic(next[1])}${next[2]}</button>`)
@@ -2077,6 +2095,8 @@
     }
     const us = document.querySelector('[data-undostatus]');
     if (us) us.onclick = () => { buzz(20); padApi('undoStatus', { id, from: us.dataset.undostatus }).then(o => o && toast(`${UNDO_LABEL[us.dataset.undostatus].replace('Undo ', '')} undone`)); };
+    const pl = document.querySelector('[data-padlock]');
+    if (pl) pl.onclick = async () => { const lock = !!pl.dataset.padlock; if (!lock && !confirm('Unlock this match? Its scorer can change it again until you lock it.')) return; await api('setMatchLock', { id, locked: lock }); toast(lock ? 'Locked for scorers' : 'Unlocked for scorers'); };
     const pm = document.querySelector('[data-padmode]');
     if (pm) pm.onclick = async () => { await api('setMatchMode', { id, mode: pm.dataset.padmode }); toast(`This match: ${modeName(pm.dataset.padmode)} scoring`); };
     document.querySelectorAll('[data-pside]').forEach(b => b.onclick = () => { padApi('setPossession', { id, side: b.dataset.pside }); buzz(10); });
@@ -2233,6 +2253,11 @@
     on('[data-lineup]', el => matchLineup(el.dataset.lineup));
     on('[data-assign]', el => assignScorerModal(el.dataset.assign));
     on('[data-undostat]', el => { const [id, from] = el.dataset.undostat.split('|'); api('undoStatus', { id, from }).then(() => toast('Undone')); });
+    on('[data-lock]', async el => {
+      const lock = !el.dataset.on;
+      if (!lock && !confirm('Unlock this match? Its scorer can change it again until you lock it.')) return;
+      await api('setMatchLock', { id: el.dataset.lock, locked: lock }); toast(lock ? 'Match locked for scorers' : 'Match unlocked for scorers');
+    });
     on('[data-showstats]', async el => {
       const show = !el.dataset.on;
       await api('setShowStats', { id: el.dataset.showstats, show });

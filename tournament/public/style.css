@@ -966,3 +966,9 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .of-txt b em { font-style: normal; color: #e0592a; letter-spacing: .02em; }
 .of-txt small { font-size: 11.5px; color: var(--muted); font-weight: 600; }
 @media (max-width: 380px) { .of-logos img { height: 30px; } .of-txt small { font-size: 11px; } }
+/* Finished-match lock notice on the score pad */
+.lock-note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 0 0 10px; border-radius: 12px; background: #fff7e0; border: 1px solid #f3d27a; color: #6b4e00; font-size: 13px; }
+.lock-note.on { background: #eef1f4; border-color: #cfd6de; color: #2b3440; }
+.lock-note > span { flex: 1; min-width: 0; }
+.lock-note .ic { flex: none; width: 16px; height: 16px; }
+.lock-note .btn { flex: none; }
