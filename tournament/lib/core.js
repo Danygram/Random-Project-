@@ -357,7 +357,10 @@ const actions = {
     if (named.length > max) throw new Error(`Squad limit is ${max} players`);
     t.players = named.slice(0, 60).map(p => ({
       id: p.id || uid(), name: clean(p.name), number: clean(p.number).slice(0, 3), pos: clean(p.pos).slice(0, 3).toUpperCase(),
+      ...(p.captain ? { captain: true } : {}),
     }));
+    let capSeen = false; // one captain per team
+    for (const p of t.players) if (p.captain) { if (capSeen) delete p.captain; capSeen = true; }
     const ids = new Set(t.players.map(p => p.id));
     if (formation !== undefined) t.formation = cleanFormation(formation);
     if (starters !== undefined) t.starters = (starters || []).map(x => (ids.has(x) ? x : null));

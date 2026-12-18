@@ -183,6 +183,14 @@
   const fmtDay = iso => iso ? new Date(iso).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) : 'Date TBC';
   const dayKey = iso => iso ? new Date(iso).toDateString() : 'tbc';
 
+  // Readable text on a team colour (white jerseys get dark text) and a visible edge on white backgrounds.
+  const ink = c => { const h = String(c || '').replace('#', ''); if (h.length < 6) return '#fff'; const [r, g, b] = [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.62 ? '#111' : '#fff'; };
+  const cvars = c => `--c:${esc(c)};--ci:${ink(c)};--cb:${ink(c) === '#111' ? 'rgba(0,0,0,.3)' : esc(c)}`;
+  const badgeStyle = c => `background:${esc(c)};color:${ink(c)}${ink(c) === '#111' ? ';text-shadow:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.2)' : ''}`;
+  // No shirt numbers yet: show the player's initials instead.
+  const initials = n => String(n || '').split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  const numOr = p => p ? (p.number || initials(p.name)) : '';
+  const capTag = p => p && p.captain ? '<i class="cap">C</i>' : '';
   // Team marker: the team's logo if one was uploaded, otherwise its colour.
   const logoUrl = t => `/api/gallery/img/${t.logo}`;
   const dot = (t, cls = '', fb = '#ccc', st = '') => t && t.logo
@@ -329,7 +337,7 @@
           const pl = player(tid, pid);
           let x = (j + 1) / (n + 1) * 100, yy = y;
           if (half === 'top') { yy = 100 - y; x = 100 - x; }
-          return `<div class="pl" style="left:${x}%;top:${yy}%"><span class="shirt" style="background:${esc(t?.color || '#888')}">${esc(pl?.number || '')}</span><span class="pn">${esc(pl ? shortName(pl.name, tid) : '—')}</span></div>`;
+          return `<div class="pl" style="left:${x}%;top:${yy}%"><span class="shirt" style="${badgeStyle(t?.color || '#888')}">${esc(numOr(pl))}</span><span class="pn">${esc(pl ? shortName(pl.name, tid) : '—')}${pl?.captain ? ' (C)' : ''}</span></div>`;
         }).join('');
       }).join('');
     }).join('');
@@ -611,7 +619,7 @@
       ${sc.length ? `<div class="section"><div class="section-head"><h2>Scorers</h2></div><div class="card">${sc.map((x, i) => `<div class="rank-row"><div class="n">${i + 1}</div><div class="who"><b>${esc(x.player)}</b></div><div class="v">${x.goals}</div></div>`).join('')}</div></div>` : ''}
       ${(t.players || []).length ? `<div class="section"><div class="section-head"><h2>Squad</h2>${t.formation ? `<span class="chip dark">${esc(t.formation)}</span>` : ''}</div>
         ${t.formation && (t.starters || []).some(Boolean) ? `<div class="card pad" style="margin-bottom:12px">${pitchHtml([{ tid: t.id, lineup: { formation: t.formation, starters: t.starters }, half: 'full' }])}</div>` : ''}
-        <div class="card">${['GK', 'DF', 'MF', 'FW', ''].map(pos => t.players.filter(p => (p.pos || '') === pos || (pos === '' && !['GK', 'DF', 'MF', 'FW'].includes(p.pos)))).map(list => list.sort((a, b) => (+a.number || 99) - (+b.number || 99)).map(p => `<div class="list-row"><span class="shirt sm" style="background:${esc(t.color)}">${esc(p.number)}</span><div class="grow"><b>${esc(p.name)}</b></div><span class="sm">${esc(posName(p.pos))}</span></div>`).join('')).join('')}</div></div>` : ''}
+        <div class="card">${['GK', 'DF', 'MF', 'FW', ''].map(pos => t.players.filter(p => (p.pos || '') === pos || (pos === '' && !['GK', 'DF', 'MF', 'FW'].includes(p.pos)))).map(list => list.sort((a, b) => (+a.number || 99) - (+b.number || 99)).map(p => `<div class="list-row"><span class="shirt sm" style="${badgeStyle(t.color)}">${esc(numOr(p))}</span><div class="grow"><b>${esc(p.name)}${p.captain ? ' <span class="cap-chip">Captain</span>' : ''}</b></div><span class="sm">${esc(posName(p.pos))}</span></div>`).join('')).join('')}</div></div>` : ''}
       <div class="btn-row"><button class="btn sec" data-share="team">${ic('share')}Share team page</button></div>`;
   }
   const posName = p => ({ GK: 'Goalkeeper', DF: 'Defender', MF: 'Midfielder', FW: 'Forward' }[p] || p || '');
@@ -1214,12 +1222,14 @@
           <input class="in" name="number" value="${esc(p.number)}" placeholder="#" style="width:56px;flex:none">
           <input class="in" name="name" value="${esc(p.name)}" placeholder="Player name">
           <select class="in" name="pos" style="width:72px;flex:none">${['', 'GK', 'DF', 'MF', 'FW'].map(x => `<option ${p.pos === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+          <button type="button" class="btn sm ${p.captain ? 'green' : 'ghost'} cap-btn" data-cap="${i}" title="${p.captain ? 'Captain' : 'Make captain'}" aria-pressed="${!!p.captain}">C</button>
           <button type="button" class="btn sm ghost" data-rm="${i}">${ic('x')}</button></div>`).join('') || '<div class="empty">No players yet</div>'}</div>
         <div class="btn-row" style="margin:0"><button type="button" class="btn sm sec" id="sq-add">+ Add player</button><button type="button" class="btn sm ghost" id="sq-paste">Paste list</button></div>
         <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn green">Save squad</button></div></form>`);
       const box = document.getElementById('sqf');
       const collect = () => { box.querySelectorAll('.sq-row').forEach(r => { const p = rows[+r.dataset.i]; p.number = r.querySelector('[name=number]').value; p.name = r.querySelector('[name=name]').value; p.pos = r.querySelector('[name=pos]').value; }); };
       box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { collect(); rows.splice(+b.dataset.rm, 1); draw(); });
+      box.querySelectorAll('[data-cap]').forEach(b => b.onclick = () => { collect(); const i = +b.dataset.cap; rows.forEach((r, j) => { r.captain = j === i ? !r.captain : false; }); draw(); });
       document.getElementById('sq-add').onclick = () => { collect(); rows.push({ name: '', number: String(rows.length + 1), pos: '' }); draw(); const ins = document.querySelectorAll('#sqf [name=name]'); ins[ins.length - 1]?.focus(); };
       document.getElementById('sq-paste').onclick = () => {
         collect();
@@ -1826,11 +1836,11 @@
     const col = side => {
       const t = team(m[side]); const ps = padPlayers(m, side);
       const tile = p => `<button class="ptile ${p.gk ? 'gk' : ''} ${p.bench ? 'bench' : ''}" data-side="${side}" data-pid="${p.id}" data-name="${esc(p.name)}" data-gk="${p.gk ? 1 : ''}">
-          <span class="no" style="background:${esc(t?.color || '#888')}">${esc(p.number || '')}</span><span class="pn3">${esc(shortName(p.name, m[side]) || p.name)}${p.gk ? '<i>GK</i>' : ''}</span></button>`;
+          <span class="no" style="${badgeStyle(t?.color || '#888')}">${esc(numOr(p))}</span><span class="pn3">${esc(shortName(p.name, m[side]) || p.name)}${p.gk ? '<i>GK</i>' : ''}${capTag(p)}</span></button>`;
       const starters = ps.filter(p => !p.bench), bench = ps.filter(p => p.bench);
       return `<div class="pcol">
         <div class="pcol-head">${dot(t)}<span>${t ? esc(t.name) : esc(m[side + 'Label'] || side)}</span></div>
-        ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="--c:${esc(t?.color || '#0d6142')}" aria-label="Hold 2 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 2 s</small></span></button>` : ''}
+        ${can('goal') || can('og') ? `<button class="goal-hold" data-goalhold="${side}" style="${cvars(t?.color || '#0d6142')}" aria-label="Hold 2 seconds for a ${t ? esc(t.name) : ''} goal"><span class="gh-fill"></span><span class="gh-txt">${ic('ball')}<b>GOAL</b><small>hold 2 s</small></span></button>` : ''}
         ${anyPlayer ? `${starters.map(tile).join('')}
         ${bench.length ? `<div class="bench-lbl">Bench</div>${bench.map(tile).join('')}` : ''}
         <button class="ptile anon" data-side="${side}" data-pid="" data-name="" data-gk=""><span class="no">?</span><span class="pn3">${ps.length ? 'Other player' : 'Team (no squad)'}</span></button>` : ''}
@@ -1856,7 +1866,7 @@
       ${can('clock') && canUndoStatus(m) ? `<button class="btn ghost undo-status" data-undostatus="${m.status}">${ic('reset')}${UNDO_LABEL[m.status]}</button>` : ''}
       ${can('possession') ? `<div class="poss ${live ? '' : 'off'}">
         <div class="poss-lbl"><span>Who has the ball?</span><span data-poss>${pp ? `${pp.home}% – ${pp.away}%` : ''}</span></div>
-        <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
+        <div class="poss-btns">${['home', 'away'].map(sd => `<button data-pside="${sd}" class="${m.poss?.side === sd ? 'on' : ''}" style="${cvars(team(m[sd])?.color || '#0d6142')}" ${live ? '' : 'disabled'}>${team(m[sd]) ? esc(team(m[sd]).name) : sd}</button>`).join('')}</div>
       </div>` : ''}
       ${anyPlayer || anyGoal ? `<div class="gesture-help">${gestureHelp(m).map(([g, t]) => `<span><b>${g}</b> ${t}</span>`).join('')}</div>` : ''}
       ${anyPlayer || anyGoal || can('corner') || can('offside') ? `${m.status === 'scheduled' ? `<div class="prekick">${ic('lock', 'sm')}<span>${can('clock') ? 'Tap <b>Kick off</b> to start recording. Players unlock when the match starts.' : 'Players unlock when the organiser kicks off the match.'}</span></div>` : ''}<div class="pcols ${m.status === 'scheduled' ? 'locked' : ''}" id="pcols">${col('home')}${col('away')}</div>` : '<div id="pcols"></div>'}
@@ -1909,7 +1919,7 @@
   function playerGrid(m, side, attr, exclude) {
     const ps = padPlayers(m, side).filter(p => p.id !== exclude);
     const col = team(m[side])?.color || '#888';
-    return `<div class="assist-grid">${ps.filter(p => !p.bench).concat(ps.filter(p => p.bench)).map(p => `<button class="btn sec" ${attr}="${p.id}" data-pname="${esc(p.name)}"><span class="no sm" style="background:${esc(col)}">${esc(p.number || '')}</span>${esc(shortName(p.name, m[side]))}</button>`).join('')}</div>`;
+    return `<div class="assist-grid">${ps.filter(p => !p.bench).concat(ps.filter(p => p.bench)).map(p => `<button class="btn sec" ${attr}="${p.id}" data-pname="${esc(p.name)}"><span class="no sm" style="${badgeStyle(col)}">${esc(numOr(p))}</span>${esc(shortName(p.name, m[side]))}</button>`).join('')}</div>`;
   }
   function goalPicker(mid, side) {
     const m = S.matches.find(x => x.id === mid), opp = other(side);
@@ -1956,7 +1966,7 @@
     if (gk) acts.unshift(acts.splice(2, 1)[0]);
     const shown = acts.filter(([t]) => padCan(m, t));
     if (!shown.length) { if (padCan(m, 'goal')) toast('To record a goal, hold the GOAL button for 2 seconds'); return; }
-    openModal(`<div class="sheet-head"><span class="no" style="background:${esc(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
+    openModal(`<div class="sheet-head"><span class="no" style="${badgeStyle(team(m[side])?.color || '#888')}">${esc(tile.querySelector('.no')?.textContent || '')}</span>
         <div><h3 style="margin:0">${esc(tile.dataset.name || 'Other player')}</h3><div class="hint">${esc(team(m[side])?.name || '')}</div></div></div>
       <div class="act-grid">${shown.map(([t, i, l, c = '']) => `<button class="act ${c}" data-act="${t}">${i ? ic(i) : `<span class="card-${t === 'yellow' ? 'y' : 'r'} big"></span>`}<span>${l}</span></button>`).join('')}</div>
       <div class="actions"><button class="btn ghost" data-close style="flex:1">Cancel</button></div>`);
@@ -2094,7 +2104,7 @@
     if (idle < 20000 || Date.now() < (possSnooze[m.id] || 0) || possAlertFor === m.id) return;
     possAlertFor = m.id;
     const el = possAlertEl();
-    const btn = sd => `<button class="pa-team" data-pa-side="${sd}" style="--c:${esc(team(m[sd])?.color || '#0d6142')}">${esc(team(m[sd])?.name || sd)}</button>`;
+    const btn = sd => `<button class="pa-team" data-pa-side="${sd}" style="${cvars(team(m[sd])?.color || '#0d6142')}">${esc(team(m[sd])?.name || sd)}</button>`;
     el.innerHTML = `<div class="pa-box"><div class="pa-head">${ic('alert')}<div><b>Possession to be assigned</b><span>Nobody has had the ball for ${Math.round(idle / 1000)} s. Who has it now?</span></div></div>
       <div class="pa-btns">${btn('home')}${btn('away')}</div>
       <button class="btn ghost" id="pa-dismiss">Game hasn't restarted yet</button></div>`;

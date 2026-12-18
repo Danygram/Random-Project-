@@ -911,3 +911,14 @@ body.alert-flash::after { content: ""; position: fixed; inset: 0; pointer-events
 .logo-pick { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 1.5px dashed var(--line); display: grid; place-items: center; color: var(--muted); cursor: pointer; background: #fff; }
 .logo-pick.has { border-style: solid; }
 .logo-pick .ic { width: 18px; height: 18px; }
+/* Light team colours (e.g. white jerseys): dark text, visible edges */
+.goal-hold { border-color: var(--cb, var(--c)); }
+.poss-btns button { border-color: var(--cb, var(--c)); }
+.poss-btns button.on { color: var(--ci, #fff); }
+.pa-team { border-color: var(--cb, var(--c)); color: var(--ci, #fff); }
+/* Captain */
+.ptile .pn3 i.cap, .cap { font-style: normal; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; margin-left: 4px; border-radius: 5px; background: #111; color: #fff; font-size: 10px; font-weight: 800; vertical-align: 1px; }
+.cap-chip { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--g-100); color: var(--g-700); font-size: 11px; font-weight: 800; vertical-align: 2px; }
+.cap-btn { width: 38px; padding: 0; justify-content: center; font-weight: 800; flex: none; }
+.goal-hold.holding .gh-txt { color: var(--ci, #fff); }
+.goal-hold .gh-fill { box-shadow: inset 0 0 0 2px var(--cb, transparent); }
